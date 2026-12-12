@@ -62,8 +62,12 @@ def _ascii_cacert():
 
 _ascii_cacert()
 from core.engine import Engine
+from core import license as LIC
+from core.telegram import TelegramControl
 
 ENGINE = Engine()
+TG = TelegramControl(ENGINE)
+ENGINE.tg = TG
 LAST_PING = [time.time()]
 mimetypes.add_type("image/svg+xml", ".svg")
 mimetypes.add_type("text/javascript", ".js")
@@ -153,7 +157,21 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/remove":
             e.remove(b.get("ids", []))
         elif path == "/api/settings":
+            tg_keys = ("tg_enabled", "tg_token")
+            changed = any(k in b and b[k] != e.settings.get(k) for k in tg_keys)
             e.save_settings(b)
+            if changed:
+                TG.apply()
+        elif path == "/api/tg_unpair":
+            TG.unpair()
+        elif path == "/api/tg_panel":
+            TG.pin_panel(new=True)
+        elif path == "/api/license":
+            return e.license_status(force=True)
+        elif path == "/api/activate":
+            r = LIC.activate(b.get("key", ""))
+            e.license_status(force=True)
+            return r
         elif path == "/api/login":
             e.login()
         elif path == "/api/logout":
@@ -180,6 +198,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/update_install":
             e.cancel_download()
             e.updater.install()
+        elif path == "/api/copy":
+            subprocess.run("clip", input=str(b.get("text", "")).encode("utf-16-le"), check=False)
         elif path == "/api/quit":
             threading.Timer(0.3, lambda: os._exit(0)).start()
         else:
@@ -229,6 +249,8 @@ def main():
                           "--no-first-run", "--no-default-browser-check"])
     else:
         webbrowser.open(url)
+    if ENGINE.settings.get("tg_enabled") and ENGINE.settings.get("tg_token"):
+        TG.start()
     if ENGINE.settings.get("auto_update", True):
         threading.Timer(3, ENGINE.updater.check_async).start()
     if "--keep" not in sys.argv:

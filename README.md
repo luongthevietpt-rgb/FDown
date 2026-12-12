@@ -22,6 +22,23 @@ Bộ cài chưa được ký số nên Windows SmartScreen có thể cảnh báo
 3. Lọc theo nền tảng, Video / Reels-Shorts, tìm theo tiêu đề; sắp xếp Mới nhất / Xem nhiều nhất / Cũ nhất / Dài / Ngắn.
 4. Tick chọn, *Chọn tất cả* hoặc *Chọn nhanh top 10/20/50/100* → **Tải xuống**.
 
+## Bản quyền
+- Lần đầu mở được **dùng thử 3 ngày** đầy đủ tính năng.
+- Mua key: bấm chip bản quyền (góc phải) → **Copy** mã máy → mở bot [@mmoappstore_bot](https://t.me/mmoappstore_bot?start=fdown) → chọn gói → gửi mã máy → chuyển khoản → nhận key `FDWN.…` → dán vào FDown → **Kích hoạt**.
+- Key gắn với từng máy, kiểm tra offline (không cần mạng).
+
+## Điều khiển qua Telegram
+Mỗi người dùng **bot Telegram riêng** của mình:
+1. Mở [@BotFather](https://t.me/BotFather) → `/newbot` → copy token.
+2. FDown → ⚙ Cài đặt → **Điều khiển qua Telegram** → bật, dán token → Lưu.
+3. Gửi **mã ghép nối 6 số** (hiện trong Cài đặt) cho bot của bạn → bot chỉ nghe lệnh tài khoản của bạn.
+
+Khi FDown đang mở trên máy tính:
+- Bảng điều khiển được **ghim** trong chat: trạng thái, tiến độ, chất lượng, dừng tải…
+- Gửi **link video** → tải ngay (bật *Gửi file về Telegram* để nhận video < 50 MB).
+- Gửi **link kênh** → quét xong bot gửi nút *Tải tất cả / Top 10 / Top 20 / Mới nhất 10…*.
+- Lệnh: `/panel`, `/status`, `/stop`, `/help`.
+
 Cài đặt: thư mục lưu, chất lượng (cao nhất / 1080p / 720p / 480p / MP3), số video tải song song, số luồng mỗi video, tự kiểm tra cập nhật.
 
 ## Chạy từ mã nguồn
@@ -47,8 +64,10 @@ Nên phát hành định kỳ để có **yt-dlp** mới nhất (Facebook/TikTok
 - `core/platforms.py` – quét kênh YouTube / TikTok (yt-dlp)
 - `core/engine.py` – lấy thông tin, tải song song
 - `core/updater.py` – tự động cập nhật qua GitHub Releases
+- `core/license.py` – key bản quyền (Ed25519, chỉ chứa khoá công khai) + dùng thử
+- `core/telegram.py` – điều khiển từ xa qua bot Telegram riêng của người dùng
 - `web/` – giao diện cam đen, logo
 - `FDown.spec`, `installer/` – đóng gói PyInstaller + Inno Setup
-- Dữ liệu người dùng (cookie, cài đặt): `%LOCALAPPDATA%\FDown` (bản cài) hoặc `data/` (mã nguồn) – không bao giờ được đưa lên git.
+- Dữ liệu người dùng (cookie, cài đặt, key, token Telegram): `%LOCALAPPDATA%\FDown` (bản cài) hoặc `data/` (mã nguồn) – không bao giờ được đưa lên git.
 
 Chỉ tải video bạn có quyền sử dụng; tôn trọng bản quyền của chủ sở hữu.

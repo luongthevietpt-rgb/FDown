@@ -174,6 +174,8 @@ async function poll() {
     if (!s.downloading && !sc.running && s.logs.length) $('#sbState').textContent = s.logs[s.logs.length - 1].m;
     $('#logBox').textContent = s.logs.map(l => `[${l.t}] ${l.m}`).join('\n');
     state.tools = s.tools;
+    renderLicense(s.license || {});
+    renderTg(s.telegram || {});
     state.update = s.update || {};
     renderUpdate(s);
     render();
@@ -226,6 +228,7 @@ function openSettings() {
   const t = state.tools || {};
   $('#toolsInfo').innerHTML = `<span class="${t.ffmpeg ? 'y' : 'n'}">${t.ffmpeg ? '✔' : '⚠'} ffmpeg ${t.ffmpeg ? '' : '(cần để ghép HD)'}</span><span class="${t.aria2c ? 'y' : 'n'}">${t.aria2c ? '✔ aria2c (tăng tốc)' : '○ aria2c chưa có – tuỳ chọn tăng tốc'}</span>`;
   $('#setAutoUpd').checked = s.auto_update !== false;
+  $('#setTg').checked = !!s.tg_enabled; $('#setTgToken').value = s.tg_token || ''; $('#setTgFile').checked = !!s.tg_send_file;
   const u = state.update || {};
   $('#verInfo').textContent = 'Đang dùng v' + (u.current || '?') + (u.available ? ' · có bản mới v' + u.latest : u.checked ? ' · đã là bản mới nhất' : '');
   $('#settingsModal').classList.remove('hidden');
@@ -234,7 +237,8 @@ $('#btnSettings').onclick = openSettings;
 $('#setFrag').oninput = e => $('#fragVal').textContent = e.target.value;
 $('#btnPick').onclick = async () => { const r = await api('pick_folder'); $('#setFolder').value = r.folder; };
 $('#btnSave').onclick = async () => {
-  await api('settings', { quality: $('#setQuality').value, parallel: +$('#setParallel').value, fragments: +$('#setFrag').value, show_browser: $('#setShow').checked, auto_update: $('#setAutoUpd').checked, subfolder: $('#setSub').checked });
+  await api('settings', { quality: $('#setQuality').value, parallel: +$('#setParallel').value, fragments: +$('#setFrag').value, show_browser: $('#setShow').checked, auto_update: $('#setAutoUpd').checked,
+    tg_enabled: $('#setTg').checked, tg_token: $('#setTgToken').value.trim(), tg_send_file: $('#setTgFile').checked, subfolder: $('#setSub').checked });
   $('#settingsModal').classList.add('hidden'); toast('Đã lưu cài đặt');
 };
 $('#btnLogin').onclick = async () => { await api('login'); $('#settingsModal').classList.add('hidden'); toast('Đang mở trình duyệt, hãy đăng nhập rồi đóng cửa sổ đó'); };
@@ -278,3 +282,69 @@ $('#btnCheckUpd').onclick = async () => {
   $('#verInfo').textContent = r.available ? `Có bản mới v${r.latest} (đang dùng v${r.current})` : (r.error ? 'Lỗi: ' + r.error : `v${r.current} là bản mới nhất`);
   updHidden = false;
 };
+
+/* ---------- bản quyền ---------- */
+let licForced = false;
+function licLabel(l) {
+  if (!l.mode) return '...';
+  if (l.ok && l.lifetime) return 'Bản quyền vĩnh viễn';
+  if (l.ok && l.mode === 'trial') return `Dùng thử · còn ${l.days} ngày`;
+  if (l.ok) return `Bản quyền · còn ${l.days} ngày`;
+  return 'Chưa kích hoạt';
+}
+function renderLicense(l) {
+  state.license = l;
+  const chip = $('#licChip');
+  $('#licText').textContent = licLabel(l);
+  chip.classList.toggle('on', !!l.ok && l.mode === 'key');
+  chip.classList.toggle('trial', !!l.ok && l.mode === 'trial');
+  document.body.classList.toggle('locked', l.mode && !l.ok);
+  if (l.mode && !l.ok && !licForced) { licForced = true; openLic(); }
+  if (l.ok) licForced = false;
+  $('#licClose').classList.toggle('hidden', l.mode && !l.ok);
+}
+function openLic() {
+  const l = state.license || {};
+  $('#licMid').value = l.mid || '';
+  const st = $('#licState');
+  st.className = 'lic-state ' + (l.ok ? (l.mode === 'key' ? 'ok' : '') : 'bad');
+  st.innerHTML = l.ok
+    ? (l.mode === 'trial' ? `🎁 <b>Đang dùng thử</b> — còn <b>${l.days}</b> ngày. Mua key để dùng lâu dài.`
+                          : `✅ <b>Đã kích hoạt</b> — ${l.lifetime ? 'vĩnh viễn' : 'còn ' + l.days + ' ngày'}.`)
+    : `🔒 <b>Chưa kích hoạt</b><br>${l.msg || 'Hãy mua key để tiếp tục sử dụng FDown.'}`;
+  $('#licErr').textContent = '';
+  $('#licBot').textContent = '@' + (l.bot || 'mmoappstore_bot');
+  $('#licModal').classList.remove('hidden');
+}
+const botUrl = () => 'https://t.me/' + ((state.license || {}).bot || 'mmoappstore_bot') + '?start=fdown';
+$('#licChip').onclick = openLic;
+$('#licClose').onclick = () => $('#licModal').classList.add('hidden');
+$('#licBot').onclick = e => { e.preventDefault(); window.open(botUrl(), '_blank'); };
+$('#btnBuy').onclick = () => window.open(botUrl(), '_blank');
+$('#btnCopyMid').onclick = async () => { await api('copy', { text: $('#licMid').value }); toast('Đã copy mã máy'); };
+$('#btnActivate').onclick = async () => {
+  const key = $('#licKey').value.trim();
+  if (!key) { $('#licErr').textContent = 'Hãy dán key vào ô trên.'; return; }
+  const r = await api('activate', { key });
+  if (r.ok_activate) { renderLicense(r); $('#licModal').classList.add('hidden'); $('#licKey').value = ''; toast('🎉 Kích hoạt thành công!'); }
+  else $('#licErr').textContent = r.error || 'Kích hoạt thất bại';
+};
+
+/* ---------- telegram ---------- */
+function renderTg(t) {
+  const chip = $('#tgChip');
+  chip.classList.toggle('hidden', !t.enabled);
+  chip.classList.toggle('on', !!t.running && !!t.owner);
+  chip.classList.toggle('wait', !!t.running && !t.owner);
+  $('#tgText').textContent = t.running ? (t.owner ? 'Telegram @' + t.bot : 'Chờ ghép nối') : (t.error ? 'Telegram lỗi' : 'Telegram tắt');
+  const box = $('#tgStatus');
+  if (!box) return;
+  if (!t.enabled) box.innerHTML = 'Tạo bot riêng: mở Telegram → <b>@BotFather</b> → /newbot → copy token dán vào ô trên → bật công tắc → Lưu.';
+  else if (t.error) box.innerHTML = '❌ ' + t.error;
+  else if (!t.running) box.innerHTML = 'Đang kết nối...';
+  else if (!t.owner) box.innerHTML = `Mở bot <b>@${t.bot}</b> trên Telegram và gửi mã ghép nối:<br><span class="code">${t.pair_code}</span><br>Sau đó bảng điều khiển sẽ được ghim trong chat.`;
+  else box.innerHTML = `✅ Đã kết nối bot <b>@${t.bot}</b>${t.owner_name ? ' với ' + t.owner_name : ''}. Gửi link vào chat là FDown tự tải.`;
+}
+$('#tgChip').onclick = openSettings;
+$('#btnTgPanel').onclick = async () => { await api('tg_panel'); toast('Đã ghim lại bảng điều khiển trên Telegram'); };
+$('#btnTgUnpair').onclick = async () => { await api('tg_unpair'); toast('Đã huỷ ghép nối, mã mới đã tạo'); };

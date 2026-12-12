@@ -193,3 +193,27 @@ pre#logBox{margin:0;padding:16px 20px;overflow:auto;font:12.5px/1.6 Consolas,mon
 .update-bar{display:flex;align-items:center;gap:14px;margin:10px 24px 0;padding:10px 16px;border-radius:12px;background:linear-gradient(90deg,rgba(255,122,26,.18),rgba(255,122,26,.05));border:1px solid var(--or)}
 .update-bar .muted{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .primary.small{padding:6px 14px;font-size:13px}
+
+/* bản quyền + telegram */
+.chip.lic.trial .dot{background:var(--or);box-shadow:0 0 8px var(--or)}
+.chip.tg .dot{background:#555}
+.chip.tg.on .dot{background:#2aabee;box-shadow:0 0 8px #2aabee}
+.chip.tg.wait .dot{background:var(--or);animation:pulse 1s infinite}
+.tg-box{background:var(--panel2);border:1px solid var(--line2);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.tg-status{font-size:13px;color:var(--muted);line-height:1.6}
+.tg-status b{color:var(--text)}
+.tg-status .code{font:700 22px Consolas,monospace;letter-spacing:4px;color:var(--or2);background:#0d0d10;border:1px dashed var(--or);border-radius:8px;padding:4px 12px;display:inline-block;margin:4px 0}
+.tog.small span{font-size:12.5px}
+.mono{font-family:Consolas,monospace!important;letter-spacing:.5px}
+.lic-card{width:560px}
+.lic-state{border-radius:12px;padding:14px 16px;background:var(--or-soft);border:1px solid var(--or);font-size:14px}
+.lic-state.ok{background:rgba(47,209,122,.1);border-color:#2fd17a}
+.lic-state.bad{background:rgba(255,77,94,.1);border-color:var(--err)}
+.lic-state b{font-size:16px}
+.lic-steps{margin:4px 0 0;padding-left:20px;color:var(--muted);line-height:1.9;font-size:13px}
+.lic-steps b,.lic-steps a{color:var(--or2)}
+textarea{background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:10px 12px;outline:0;color:var(--text);resize:vertical;font:inherit}
+textarea:focus{border-color:var(--or)}
+.lic-err{color:var(--err);font-size:13px;min-height:18px}
+.card-foot{gap:10px}
+.locked main,.locked .selbar,.locked .toolbar,.locked .hero{filter:grayscale(.6) brightness(.6);pointer-events:none}

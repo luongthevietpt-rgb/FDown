@@ -17,6 +17,8 @@
     </div>
   </div>
   <div class="top-actions">
+    <button id="licChip" class="chip lic" title="Bản quyền"><span class="dot"></span><span id="licText">...</span></button>
+    <button id="tgChip" class="chip tg hidden" title="Điều khiển qua Telegram"><span class="dot"></span><span id="tgText">Telegram</span></button>
     <button id="loginChip" class="chip" title="Đăng nhập để quét được nhiều video hơn">
       <span class="dot"></span><span id="loginText">Chưa đăng nhập</span>
     </button>
@@ -175,6 +177,17 @@
         <button class="ghost" id="btnCookies">Nhập cookies.txt</button>
         <button class="ghost danger-t" id="btnLogout">Đăng xuất</button>
       </div>
+      <label>Điều khiển qua Telegram</label>
+      <div class="tg-box">
+        <label class="tog"><input type="checkbox" id="setTg"><span>Bật điều khiển từ xa qua bot Telegram riêng của bạn</span></label>
+        <div class="row"><input id="setTgToken" placeholder="Bot token (tạo bot ở @BotFather → /newbot)" autocomplete="off"></div>
+        <div id="tgStatus" class="tg-status"></div>
+        <div class="row wrap">
+          <button class="ghost small" id="btnTgPanel">📌 Ghim lại bảng điều khiển</button>
+          <button class="ghost small danger-t" id="btnTgUnpair">Huỷ ghép nối</button>
+          <label class="tog small"><input type="checkbox" id="setTgFile"><span>Gửi file video (&lt;50MB) về Telegram khi tải xong</span></label>
+        </div>
+      </div>
       <label>Phiên bản</label>
       <div class="row wrap"><span id="verInfo" class="muted"></span><button class="ghost" id="btnCheckUpd">Kiểm tra cập nhật</button></div>
       <label class="tog"><input type="checkbox" id="setAutoUpd"><span>Tự động kiểm tra bản mới khi mở app</span></label>
@@ -189,6 +202,27 @@
   <div class="card wide">
     <div class="card-head"><h3>Nhật ký</h3><button class="icon-btn close" data-close>✕</button></div>
     <pre id="logBox"></pre>
+  </div>
+</div>
+
+<!-- bản quyền -->
+<div class="modal hidden" id="licModal">
+  <div class="card lic-card">
+    <div class="card-head"><h3>🔑 Bản quyền FDown</h3><button class="icon-btn close" id="licClose">✕</button></div>
+    <div class="form">
+      <div class="lic-state" id="licState"></div>
+      <label>Mã máy của bạn</label>
+      <div class="row"><input id="licMid" readonly class="mono"><button class="ghost" id="btnCopyMid">Copy</button></div>
+      <ol class="lic-steps">
+        <li>Bấm <b>Copy</b> mã máy ở trên.</li>
+        <li>Mở bot <a href="#" id="licBot">@mmoappstore_bot</a> → chọn <b>FDown</b> → chọn gói → gửi mã máy → thanh toán.</li>
+        <li>Bot gửi key <b>FDWN.…</b> → dán vào ô dưới → <b>Kích hoạt</b>.</li>
+      </ol>
+      <label>Key kích hoạt</label>
+      <textarea id="licKey" rows="3" placeholder="FDWN.xxxxx.yyyyy" class="mono"></textarea>
+      <div class="lic-err" id="licErr"></div>
+    </div>
+    <div class="card-foot"><button class="ghost" id="btnBuy">🛒 Mua key</button><button class="primary" id="btnActivate">Kích hoạt</button></div>
   </div>
 </div>
 

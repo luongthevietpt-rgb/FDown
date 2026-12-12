@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import yt_dlp
 
 from . import platforms, scanner
+from . import license as LIC
 from .updater import Updater
 from .paths import COOKIE_FILE, SETTINGS_FILE, default_download_dir, find_tool
 
@@ -25,6 +26,11 @@ DEFAULT_SETTINGS = {
     "limit": 0,
     "subfolder": True,
     "auto_update": True,
+    "tg_enabled": False,
+    "tg_token": "",
+    "tg_owner": "",
+    "tg_panel_id": 0,
+    "tg_send_file": False,
 }
 
 FORMATS = {
@@ -63,6 +69,8 @@ class Engine:
                 pass
         self.info_cache = {}     # id -> (time, info dict của yt-dlp)
         self.updater = Updater(self.log)
+        self.tg = None            # TelegramControl, gắn từ app.py
+        self._lic = (0, None)
         self.ffmpeg = find_tool("ffmpeg")
         self.aria2c = find_tool("aria2c")
 
@@ -86,6 +94,17 @@ class Engine:
             SETTINGS_FILE.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8")
             self.bump()
 
+    def license_status(self, force=False):
+        t, st = self._lic
+        if force or st is None or time.time() - t > 30:
+            st = LIC.status()
+            self._lic = (time.time(), st)
+        return st
+
+    def require_license(self):
+        if not self.license_status().get("ok"):
+            raise RuntimeError("FDown chưa kích hoạt bản quyền (hoặc đã hết hạn dùng thử).")
+
     def snapshot(self, since=-1):
         with self.lock:
             st = {
@@ -98,6 +117,8 @@ class Engine:
                 "tools": {"ffmpeg": bool(self.ffmpeg), "aria2c": bool(self.aria2c)},
                 "downloading": self.dl_pool is not None,
                 "update": dict(self.updater.state),
+                "license": self.license_status(),
+                "telegram": self.tg.public_state() if self.tg else {},
             }
             if since != self.version:
                 st["items"] = [self.items[i] for i in self.order]
@@ -147,6 +168,7 @@ class Engine:
         target = (target or "").strip()
         if not target:
             raise ValueError("Bạn chưa nhập link")
+        self.require_license()
         platform, url, single = platforms.resolve(target)
         if platform == "fb":
             fb_single = scanner.detect_single(target)
@@ -160,14 +182,14 @@ class Engine:
         if platform == "fb" and fb_single:
             kind, vid = fb_single
             self.add_items([{"id": vid, "kind": kind, "platform": "fb", "url": scanner.canonical_url(kind, vid), "owner": "Facebook"}])
-            return
+            return vid
         if single:
             kind, vid = single
             key = f"{platform}_{vid or abs(hash(url))}"
             self.add_items([{"id": key, "vid": vid, "kind": kind, "platform": platform,
                              "url": platforms.single_url(platform, kind, vid, url),
                              "owner": "YouTube" if platform == "yt" else "TikTok"}], force_info=True)
-            return
+            return key
         kinds = kinds or self.settings["kinds"]
         self.scan_stop.clear()
         pname = {"fb": "Facebook", "yt": "YouTube", "tt": "TikTok"}[platform]
@@ -292,6 +314,7 @@ class Engine:
 
     # ---------- tải ----------
     def start_download(self, ids):
+        self.require_license()
         with self.lock:
             ids = [i for i in ids if i in self.items and self.items[i]["status"] not in ("downloading", "queued")]
             if not ids:
