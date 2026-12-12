@@ -1,0 +1,14 @@
+# dữ liệu cá nhân: cookie đăng nhập, hồ sơ trình duyệt, cài đặt
+data/
+*.log
+cookies*.txt
+
+# build
+build/
+dist/
+installer/version_info.txt
+__pycache__/
+*.pyc
+
+# công cụ ngoài (ffmpeg, aria2c) tải trong lúc build
+bin/

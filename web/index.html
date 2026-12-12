@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>FDown - Tải video Facebook, TikTok, YouTube hàng loạt</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img src="logo.svg" alt="FDown" class="logo">
+    <div>
+      <div class="brand-name">F<span>Down</span></div>
+      <div class="brand-sub">Facebook · TikTok · YouTube <span id="appVer" class="ver"></span></div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button id="loginChip" class="chip" title="Đăng nhập để quét được nhiều video hơn">
+      <span class="dot"></span><span id="loginText">Chưa đăng nhập</span>
+    </button>
+    <button id="btnSettings" class="icon-btn" title="Cài đặt">
+      <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7zm7.4-2.5a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.3 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.3-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5z"/></svg>
+    </button>
+  </div>
+</header>
+
+<div id="updateBar" class="update-bar hidden">
+  <span>🎉 Có phiên bản mới <b id="updVer"></b></span>
+  <span class="muted" id="updNote"></span>
+  <button class="primary small" id="btnUpdate">Cập nhật ngay</button>
+  <button class="link" id="btnUpdLater">Để sau</button>
+</div>
+
+<section class="hero">
+  <div class="plats" id="plats">
+    <span class="plat fb" data-p="fb"><i></i>Facebook</span>
+    <span class="plat tt" data-p="tt"><i></i>TikTok</span>
+    <span class="plat yt" data-p="yt"><i></i>YouTube</span>
+    <span class="muted plat-hint">Tự nhận diện theo link</span>
+  </div>
+  <form id="scanForm" class="search">
+    <svg class="search-ic" viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm0-2a8 8 0 1 0 4.9 14.3l5.4 5.4 1.4-1.4-5.4-5.4A8 8 0 0 0 10 2z"/></svg>
+    <input id="url" autocomplete="off" placeholder="Dán link kênh: facebook.com/tenpage · tiktok.com/@tenkenh · youtube.com/@tenkenh  (hoặc link 1 video)" >
+    <button type="button" id="btnPaste" class="ghost small" title="Dán từ clipboard">Dán</button>
+    <button type="submit" id="btnScan" class="primary">
+      <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3V4h2v6h-6V8h2.9A6 6 0 1 0 18 12h2a8 8 0 0 1-16 0z"/></svg>
+      <span>Quét video</span>
+    </button>
+  </form>
+  <div class="scan-opts">
+    <label class="tog"><input type="checkbox" id="kVideo" checked><span>Video</span></label>
+    <label class="tog"><input type="checkbox" id="kReel" checked><span>Reels / Shorts</span></label>
+    <label class="num">Tối đa <input type="number" id="limit" min="0" value="0"> video <em>(0 = tất cả)</em></label>
+    <div class="scan-status" id="scanStatus"></div>
+  </div>
+</section>
+
+<section class="toolbar">
+  <div class="stats">
+    <div class="stat"><b id="sTotal">0</b><span>Video</span></div>
+    <div class="stat"><b id="sSel">0</b><span>Đã chọn</span></div>
+    <div class="stat"><b id="sDone">0</b><span>Đã tải</span></div>
+    <div class="stat"><b id="sViews">0</b><span>Tổng view</span></div>
+  </div>
+  <div class="controls">
+    <div class="seg" id="platSeg">
+      <button data-p="all" class="on">Mọi nền tảng</button>
+      <button data-p="fb">FB</button>
+      <button data-p="tt">TikTok</button>
+      <button data-p="yt">YouTube</button>
+    </div>
+    <div class="seg" id="filterSeg">
+      <button data-f="all" class="on">Tất cả</button>
+      <button data-f="video">Video</button>
+      <button data-f="reel">Reels/Shorts</button>
+      <button data-f="done">Đã tải</button>
+    </div>
+    <select id="sort" title="Sắp xếp">
+      <option value="new">🕒 Mới nhất</option>
+      <option value="views">🔥 Xem nhiều nhất</option>
+      <option value="old">Cũ nhất</option>
+      <option value="long">Dài nhất</option>
+      <option value="short">Ngắn nhất</option>
+    </select>
+    <input id="q" class="filter" placeholder="Lọc theo tiêu đề...">
+    <div class="seg view-seg">
+      <button data-v="grid" class="on" title="Lưới"><svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></svg></button>
+      <button data-v="list" title="Danh sách"><svg viewBox="0 0 24 24"><path d="M3 4h18v3H3zm0 6.5h18v3H3zM3 17h18v3H3z"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<section class="selbar">
+  <div class="sel-left">
+    <label class="check-all"><input type="checkbox" id="chkAll"><span>Chọn tất cả (đang hiện)</span></label>
+    <span class="sep"></span>
+    <span class="muted">Chọn nhanh top</span>
+    <button class="ghost small" data-top="10">10</button>
+    <button class="ghost small" data-top="20">20</button>
+    <button class="ghost small" data-top="50">50</button>
+    <button class="ghost small" data-top="100">100</button>
+    <button class="ghost small" id="btnInvert">Đảo chọn</button>
+    <button class="ghost small" id="btnRemove" title="Xoá video đã chọn khỏi danh sách">Xoá khỏi list</button>
+  </div>
+  <div class="sel-right">
+    <button class="ghost" id="btnFolder" title="Mở thư mục lưu">📁 Thư mục</button>
+    <button class="danger hidden" id="btnCancel">Dừng tải</button>
+    <button class="primary big" id="btnDownload">
+      <svg viewBox="0 0 24 24"><path d="M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM4 18h16v2H4z"/></svg>
+      <span>Tải xuống <b id="dlCount">0</b> video</span>
+    </button>
+  </div>
+</section>
+
+<main id="list" class="grid"></main>
+<div id="empty" class="empty">
+  <img src="logo.svg" alt="">
+  <h2>Dán link kênh Facebook, TikTok hoặc YouTube để bắt đầu</h2>
+  <p>FDown tự quét toàn bộ <b>Video</b>, <b>Reels</b>, <b>Shorts</b> của kênh, bạn chọn video muốn tải rồi bấm <b>Tải xuống</b>.</p>
+  <ol>
+    <li>Với Facebook: <b>Đăng nhập</b> (nút góc phải) để quét đầy đủ — chỉ 1 lần. TikTok/YouTube không cần.</li>
+    <li>Dán link, bấm <b>Quét video</b>.</li>
+    <li>Sắp xếp <b>Mới nhất / Xem nhiều nhất</b>, tick chọn và tải.</li>
+  </ol>
+</div>
+
+<footer class="statusbar">
+  <div class="sb-left">
+    <span id="sbState">Sẵn sàng</span>
+  </div>
+  <div class="sb-progress"><div id="sbBar"></div></div>
+  <div class="sb-right">
+    <span id="sbSpeed"></span>
+    <button class="link" id="btnLog">Nhật ký</button>
+  </div>
+</footer>
+
+<!-- cài đặt -->
+<div class="modal hidden" id="settingsModal">
+  <div class="card">
+    <div class="card-head"><h3>Cài đặt</h3><button class="icon-btn close" data-close>✕</button></div>
+    <div class="form">
+      <label>Thư mục lưu</label>
+      <div class="row"><input id="setFolder" readonly><button class="ghost" id="btnPick">Chọn...</button></div>
+      <label class="tog"><input type="checkbox" id="setSub"><span>Tạo thư mục con theo tên Page/nick</span></label>
+
+      <div class="two">
+        <div>
+          <label>Chất lượng</label>
+          <select id="setQuality">
+            <option value="best">Cao nhất (HD/Full HD)</option>
+            <option value="1080">Tối đa 1080p</option>
+            <option value="720">Tối đa 720p</option>
+            <option value="480">Tối đa 480p (nhẹ)</option>
+            <option value="audio">Chỉ âm thanh (MP3)</option>
+          </select>
+        </div>
+        <div>
+          <label>Tải song song</label>
+          <select id="setParallel">
+            <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option><option>10</option>
+          </select>
+        </div>
+      </div>
+      <label>Số luồng mỗi video: <b id="fragVal">8</b></label>
+      <input type="range" id="setFrag" min="1" max="32">
+      <label class="tog"><input type="checkbox" id="setShow"><span>Hiện trình duyệt khi quét (để kiểm tra/xử lý checkpoint)</span></label>
+      <div class="tools" id="toolsInfo"></div>
+
+      <label>Tài khoản Facebook</label>
+      <div class="row wrap">
+        <button class="primary" id="btnLogin">Đăng nhập Facebook</button>
+        <button class="ghost" id="btnCookies">Nhập cookies.txt</button>
+        <button class="ghost danger-t" id="btnLogout">Đăng xuất</button>
+      </div>
+      <label>Phiên bản</label>
+      <div class="row wrap"><span id="verInfo" class="muted"></span><button class="ghost" id="btnCheckUpd">Kiểm tra cập nhật</button></div>
+      <label class="tog"><input type="checkbox" id="setAutoUpd"><span>Tự động kiểm tra bản mới khi mở app</span></label>
+      <p class="hint">Bạn tự đăng nhập trong cửa sổ trình duyệt riêng của FDown; FDown không lưu mật khẩu, chỉ giữ cookie trên máy này.</p>
+    </div>
+    <div class="card-foot"><button class="primary" id="btnSave">Lưu cài đặt</button></div>
+  </div>
+</div>
+
+<!-- nhật ký -->
+<div class="modal hidden" id="logModal">
+  <div class="card wide">
+    <div class="card-head"><h3>Nhật ký</h3><button class="icon-btn close" data-close>✕</button></div>
+    <pre id="logBox"></pre>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

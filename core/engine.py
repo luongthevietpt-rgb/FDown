@@ -1,0 +1,477 @@
+"""Quản lý trạng thái: danh sách video, lấy thông tin (yt-dlp) và tải song song."""
+import copy
+import json
+import re
+import shutil
+import tempfile
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import yt_dlp
+
+from . import platforms, scanner
+from .updater import Updater
+from .paths import COOKIE_FILE, SETTINGS_FILE, default_download_dir, find_tool
+
+DEFAULT_SETTINGS = {
+    "folder": default_download_dir(),
+    "quality": "best",        # best | 1080 | 720 | 480 | audio
+    "parallel": 3,            # số video tải cùng lúc
+    "fragments": 8,           # số luồng / video
+    "show_browser": False,
+    "kinds": ["video", "reel"],
+    "limit": 0,
+    "subfolder": True,
+    "auto_update": True,
+}
+
+FORMATS = {
+    "best": "bv*+ba/b",
+    "1080": "bv*[height<=?1080]+ba/b[height<=?1080]/b",
+    "720": "bv*[height<=?720]+ba/b[height<=?720]/b",
+    "480": "bv*[height<=?480]+ba/b[height<=?480]/b",
+    "audio": "ba/b",
+}
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Engine:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.items = {}          # id -> dict
+        self.order = []          # thứ tự quét (Facebook hiển thị mới nhất trước)
+        self.version = 0
+        self.logs = []
+        self.scan_state = {"running": False, "target": "", "found": 0, "phase": ""}
+        self.info_pool = ThreadPoolExecutor(max_workers=8)
+        self.yt_pool = ThreadPoolExecutor(max_workers=4)
+        self.dl_pool = None
+        self.dl_cancel = threading.Event()
+        self.scan_stop = threading.Event()
+        self.login_running = False
+        self.logged_in = scanner.is_logged_in_file()
+        self.settings = dict(DEFAULT_SETTINGS)
+        if SETTINGS_FILE.exists():
+            try:
+                self.settings.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+        self.info_cache = {}     # id -> (time, info dict của yt-dlp)
+        self.updater = Updater(self.log)
+        self.ffmpeg = find_tool("ffmpeg")
+        self.aria2c = find_tool("aria2c")
+
+    # ---------- tiện ích ----------
+    def bump(self):
+        self.version += 1
+
+    def log(self, msg):
+        with self.lock:
+            self.logs.append({"t": time.strftime("%H:%M:%S"), "m": msg})
+            self.logs = self.logs[-200:]
+            self.bump()
+
+    def save_settings(self, data):
+        with self.lock:
+            for k in DEFAULT_SETTINGS:
+                if k in data:
+                    self.settings[k] = data[k]
+            self.settings["parallel"] = max(1, min(10, int(self.settings["parallel"])))
+            self.settings["fragments"] = max(1, min(32, int(self.settings["fragments"])))
+            SETTINGS_FILE.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.bump()
+
+    def snapshot(self, since=-1):
+        with self.lock:
+            st = {
+                "version": self.version,
+                "scan": dict(self.scan_state),
+                "logged_in": self.logged_in,
+                "login_running": self.login_running,
+                "settings": self.settings,
+                "logs": self.logs[-60:],
+                "tools": {"ffmpeg": bool(self.ffmpeg), "aria2c": bool(self.aria2c)},
+                "downloading": self.dl_pool is not None,
+                "update": dict(self.updater.state),
+            }
+            if since != self.version:
+                st["items"] = [self.items[i] for i in self.order]
+            return st
+
+    # ---------- đăng nhập ----------
+    def login(self):
+        if self.login_running:
+            return
+        self.login_running = True
+        self.bump()
+
+        def run():
+            try:
+                self.logged_in = scanner.login_flow(self.log)
+                self.log("Đăng nhập: " + ("OK" if self.logged_in else "chưa thành công"))
+            except Exception as e:
+                self.log(f"Lỗi đăng nhập: {e}")
+            finally:
+                self.login_running = False
+                self.bump()
+        threading.Thread(target=run, daemon=True).start()
+
+    def import_cookies(self, text):
+        if "facebook.com" not in text:
+            raise ValueError("File cookie không có cookie của facebook.com")
+        if not text.lstrip().startswith("#"):
+            text = "# Netscape HTTP Cookie File\n" + text
+        COOKIE_FILE.write_text(text, encoding="utf-8")
+        self.logged_in = scanner.is_logged_in_file()
+        self.log("Đã nhập cookies.txt" + (" (đã đăng nhập)" if self.logged_in else " (không thấy c_user)"))
+
+    def logout(self):
+        if COOKIE_FILE.exists():
+            COOKIE_FILE.unlink()
+        import shutil
+        from .paths import PROFILE_DIR
+        shutil.rmtree(PROFILE_DIR, ignore_errors=True)
+        PROFILE_DIR.mkdir(exist_ok=True)
+        self.logged_in = False
+        self.log("Đã đăng xuất, xoá cookie.")
+
+    # ---------- quét ----------
+    def start_scan(self, target, kinds=None, limit=0, clear=True):
+        if self.scan_state["running"]:
+            raise RuntimeError("Đang quét, vui lòng đợi")
+        target = (target or "").strip()
+        if not target:
+            raise ValueError("Bạn chưa nhập link")
+        platform, url, single = platforms.resolve(target)
+        if platform == "fb":
+            fb_single = scanner.detect_single(target)
+            if not fb_single:
+                scanner.normalize_target(target)  # kiểm tra link trước khi chạy
+        if clear:
+            with self.lock:
+                self.items = {k: v for k, v in self.items.items() if v["status"] in ("downloading", "queued")}
+                self.order = [i for i in self.order if i in self.items]
+                self.bump()
+        if platform == "fb" and fb_single:
+            kind, vid = fb_single
+            self.add_items([{"id": vid, "kind": kind, "platform": "fb", "url": scanner.canonical_url(kind, vid), "owner": "Facebook"}])
+            return
+        if single:
+            kind, vid = single
+            key = f"{platform}_{vid or abs(hash(url))}"
+            self.add_items([{"id": key, "vid": vid, "kind": kind, "platform": platform,
+                             "url": platforms.single_url(platform, kind, vid, url),
+                             "owner": "YouTube" if platform == "yt" else "TikTok"}], force_info=True)
+            return
+        kinds = kinds or self.settings["kinds"]
+        self.scan_stop.clear()
+        pname = {"fb": "Facebook", "yt": "YouTube", "tt": "TikTok"}[platform]
+        self.scan_state = {"running": True, "target": target, "found": 0, "platform": platform,
+                           "phase": "Đang mở trình duyệt..." if platform == "fb" else f"Đang kết nối {pname}..."}
+        self.bump()
+
+        def run():
+            try:
+                if platform == "fb":
+                    name, n = scanner.scan(target, kinds, int(limit or 0), not self.settings["show_browser"],
+                                           self.add_items, self._scan_log, self.scan_stop)
+                else:
+                    name, n = platforms.scan(platform, url, kinds, int(limit or 0),
+                                             self.add_items, self._scan_log, self.scan_stop)
+                self.log(f"Quét xong {name} ({pname}): {n} video.")
+                if n == 0:
+                    tip = ("Hãy đăng nhập Facebook hoặc bật 'Hiện trình duyệt khi quét' để kiểm tra."
+                           if platform == "fb" else "Kiểm tra lại link kênh hoặc thử lại sau ít phút.")
+                    self.log("Không tìm thấy video. " + tip)
+            except Exception as e:
+                self.log(f"Lỗi khi quét: {e}")
+            finally:
+                self.scan_state["running"] = False
+                self.scan_state["phase"] = "Hoàn tất"
+                self.bump()
+        threading.Thread(target=run, daemon=True).start()
+
+    def _scan_log(self, m):
+        self.scan_state["phase"] = m
+        self.log(m)
+
+    def stop_scan(self):
+        self.scan_stop.set()
+
+    def add_items(self, lst, force_info=False):
+        with self.lock:
+            for it in lst:
+                if it["id"] in self.items:
+                    continue
+                base = {"title": "", "thumb": "", "views": None, "duration": None, "timestamp": None,
+                        "status": "info", "progress": 0, "speed": 0, "eta": None, "size": None, "platform": "fb",
+                        "file": "", "error": "", "idx": len(self.order), "width": None, "height": None}
+                base.update({k: v for k, v in it.items() if v not in (None, "")})
+                p = base["platform"]
+                self.items[it["id"]] = base
+                self.order.append(it["id"])
+                # TikTok đã có đủ thông tin từ danh sách; FB/YouTube cần lấy thêm ngày đăng, view...
+                need = force_info or p == "fb" or (p == "yt") or not base.get("timestamp")
+                if need:
+                    (self.yt_pool if p == "yt" else self.info_pool).submit(self._fetch_info, it["id"])
+                else:
+                    base["status"] = "ready"
+            self.scan_state["found"] = len(self.order)
+            self.bump()
+
+    def _ydl_base(self, platform="fb"):
+        o = {"quiet": True, "no_warnings": True, "noprogress": True, "retries": 10,
+             "fragment_retries": 10, "socket_timeout": 30, "noplaylist": True}
+        if platform == "fb" and COOKIE_FILE.exists():
+            # mỗi lượt dùng 1 bản sao cookie để các luồng không ghi đè file gốc cùng lúc
+            fd, tmp = tempfile.mkstemp(suffix=".txt", prefix="fdc_")
+            os.close(fd)
+            shutil.copyfile(COOKIE_FILE, tmp)
+            o["cookiefile"] = tmp
+        if self.ffmpeg:
+            o["ffmpeg_location"] = self.ffmpeg
+        return o
+
+    @staticmethod
+    def _cleanup(o):
+        c = o.get("cookiefile")
+        if c and os.path.basename(c).startswith("fdc_"):
+            try:
+                os.remove(c)
+            except OSError:
+                pass
+
+    def _fetch_info(self, vid):
+        it = self.items.get(vid)
+        if not it:
+            return
+        o = self._ydl_base(it.get("platform", "fb"))
+        try:
+            with yt_dlp.YoutubeDL(o) as ydl:
+                info = ydl.extract_info(it["url"], download=False)
+            self.info_cache[vid] = (time.time(), info)
+            with self.lock:
+                title = _clean_title(info.get("title") or info.get("description") or "")
+                if title and (not it.get("title") or len(title) > len(it["title"]) or "|" in it["title"]):
+                    it["title"] = title
+                elif not it.get("title"):
+                    it["title"] = f"Video {vid}"
+                if info.get("thumbnail") and (it.get("platform") == "fb" or not it.get("thumb")):
+                    it["thumb"] = info["thumbnail"]
+                if it.get("platform", "fb") == "fb":
+                    # ưu tiên số view Facebook hiển thị lúc quét, thiếu mới dùng yt-dlp
+                    if it.get("views") is None:
+                        it["views"] = _views_from_title(info.get("title")) or info.get("view_count")
+                elif info.get("view_count") is not None:
+                    it["views"] = info["view_count"]
+                it["duration"] = info.get("duration") or it.get("duration")
+                ts = info.get("timestamp") or info.get("release_timestamp")
+                if not ts and info.get("upload_date"):
+                    ts = int(time.mktime(time.strptime(info["upload_date"], "%Y%m%d")))
+                it["timestamp"] = ts or it.get("timestamp")
+                it["width"], it["height"] = info.get("width"), info.get("height")
+                it["size"] = info.get("filesize") or info.get("filesize_approx")
+                if info.get("uploader") or info.get("channel"):
+                    it["owner"] = info.get("channel") or info.get("uploader")
+                if it["status"] == "info":
+                    it["status"] = "ready"
+                self.bump()
+        except Exception as e:
+            with self.lock:
+                if it["status"] == "info":
+                    it["status"] = "ready"   # vẫn cho phép thử tải
+                    it["error"] = "Không lấy được thông tin: " + _short(e)
+                self.bump()
+        finally:
+            self._cleanup(o)
+
+    # ---------- tải ----------
+    def start_download(self, ids):
+        with self.lock:
+            ids = [i for i in ids if i in self.items and self.items[i]["status"] not in ("downloading", "queued")]
+            if not ids:
+                return 0
+            self.dl_cancel.clear()
+            if self.dl_pool is None:
+                self.dl_pool = ThreadPoolExecutor(max_workers=self.settings["parallel"])
+                self._pending = 0
+            for i in ids:
+                it = self.items[i]
+                it.update(status="queued", progress=0, error="", speed=0, eta=None)
+                self._pending += 1
+                self.dl_pool.submit(self._download_one, i)
+            self.bump()
+            self.log(f"Bắt đầu tải {len(ids)} video ({self.settings['parallel']} video song song).")
+            return len(ids)
+
+    def cancel_download(self):
+        self.dl_cancel.set()
+        with self.lock:
+            for it in self.items.values():
+                if it["status"] == "queued":
+                    it["status"] = "ready"
+            self.bump()
+        self.log("Đã dừng tải.")
+
+    def _download_one(self, vid):
+        it = self.items[vid]
+        dl_opts = None
+        try:
+            if self.dl_cancel.is_set() or it["status"] != "queued":
+                return
+            it["status"] = "downloading"
+            self.bump()
+            s = self.settings
+            folder = s["folder"]
+            title = _safe(it.get("title") or "video", 80).replace("%", "%%")
+            name_tpl = "%(upload_date>%Y-%m-%d|NA)s - " + title + " [%(id)s].%(ext)s"
+            if s.get("subfolder", True):
+                owner = _safe(it.get("owner") or "FDown")
+                folder = os.path.join(folder, owner)
+            os.makedirs(folder, exist_ok=True)
+
+            def hook(d):
+                if self.dl_cancel.is_set():
+                    raise Cancelled()
+                if d["status"] == "downloading":
+                    tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                    done = d.get("downloaded_bytes") or 0
+                    # format tách video+audio: chia tiến độ 2 phần
+                    with self.lock:
+                        it["speed"] = d.get("speed") or 0
+                        it["eta"] = d.get("eta")
+                        if tot:
+                            it["progress"] = round(done / tot * 100, 1)
+                        it["size"] = tot or it["size"]
+                        self.bump()
+                elif d["status"] == "finished":
+                    with self.lock:
+                        it["progress"] = 100
+                        it["file"] = d.get("filename", "")
+                        self.bump()
+
+            o = self._ydl_base(it.get("platform", "fb"))
+            dl_opts = o
+            o.update({
+                "format": FORMATS.get(s["quality"], FORMATS["best"]),
+                "outtmpl": os.path.join(folder, name_tpl),
+                "merge_output_format": "mp4",
+                "concurrent_fragment_downloads": s["fragments"],
+                "progress_hooks": [hook],
+                "windowsfilenames": True,
+                "overwrites": False,
+                "http_chunk_size": 10 * 1024 * 1024,
+                "format_sort": ["res", "ext:mp4:m4a"],   # cùng độ phân giải thì ưu tiên mp4 (dễ mở)
+            })
+            if s["quality"] == "audio":
+                o["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]
+                o.pop("merge_output_format")
+            if self.aria2c:
+                o["external_downloader"] = {"default": self.aria2c, "m3u8": "native", "dash": "native"}
+                o["external_downloader_args"] = {"aria2c": ["-x16", "-s16", "-k1M", "--summary-interval=1"]}
+                o.pop("http_chunk_size")
+            info = None
+            with yt_dlp.YoutubeDL(o) as ydl:
+                cached = self.info_cache.get(vid)
+                errors = []
+                if cached and time.time() - cached[0] < 3000:
+                    try:
+                        info = ydl.process_ie_result(copy.deepcopy(cached[1]), download=True)
+                    except Cancelled:
+                        raise
+                    except Exception as ex:
+                        errors.append(ex)
+                if info is None:
+                    for u in _url_variants(it):
+                        try:
+                            info = ydl.extract_info(u, download=True)
+                            break
+                        except Cancelled:
+                            raise
+                        except Exception as ex:
+                            errors.append(ex)
+                            if self.dl_cancel.is_set():
+                                raise Cancelled()
+                            time.sleep(1.5)
+                if info is None:
+                    raise errors[-1]
+                path = (info.get("requested_downloads") or [{}])[0].get("filepath") or ydl.prepare_filename(info)
+            size = os.path.getsize(path) if path and os.path.exists(path) else it["size"]
+            with self.lock:
+                it.update(status="done", progress=100, speed=0, eta=None, file=path, size=size)
+                self.bump()
+        except Cancelled:
+            with self.lock:
+                it.update(status="ready", progress=0, speed=0)
+                self.bump()
+        except Exception as e:
+            with self.lock:
+                it.update(status="error", speed=0, error=_short(e))
+                self.bump()
+        finally:
+            if dl_opts:
+                self._cleanup(dl_opts)
+            self._finish_one()
+
+    def _finish_one(self):
+        with self.lock:
+            self._pending -= 1
+            if self._pending <= 0 and self.dl_pool is not None:
+                pool, self.dl_pool = self.dl_pool, None
+                pool.shutdown(wait=False)
+                if not self.dl_cancel.is_set():
+                    n = sum(1 for x in self.items.values() if x["status"] == "done")
+                    self.log(f"Hoàn tất! Đã tải {n} video.")
+            self.bump()
+
+    def remove(self, ids):
+        with self.lock:
+            for i in ids:
+                if i in self.items and self.items[i]["status"] not in ("downloading", "queued"):
+                    del self.items[i]
+            self.order = [i for i in self.order if i in self.items]
+            self.bump()
+
+
+def _short(e):
+    s = str(e).replace("ERROR: ", "")
+    return s[:220]
+
+
+def _safe(name, n=60):
+    bad = '<>:"/\\|?*\n\r\t'
+    return "".join("_" if c in bad else c for c in name).strip(" .")[:n].strip(" .") or "FDown"
+
+
+def _clean_title(t):
+    t = (t or "").strip()
+    # "667K views · 8.1K reactions | Tiêu đề thật" -> "Tiêu đề thật"
+    m = re.match(r"^[\d.,]+\s*[KMB]?\s*(views|lượt xem)[^|]*\|\s*(.+)$", t, re.I | re.S)
+    if m:
+        t = m.group(2)
+    return re.sub(r"\s+", " ", t)[:200]
+
+
+def _views_from_title(t):
+    m = re.match(r"^([\d.,]+)\s*([KMB]?)\s*(views|lượt xem)", t or "", re.I)
+    if not m:
+        return None
+    n = float(m.group(1).replace(",", "")) * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2).upper()]
+    return int(n)
+
+
+def _url_variants(it):
+    vid, owner = it["id"], it.get("owner") or ""
+    urls = [it["url"]]
+    if it.get("platform", "fb") != "fb":
+        return urls
+    if it["kind"] == "reel":
+        urls += [f"https://www.facebook.com/watch/?v={vid}", f"https://m.facebook.com/reel/{vid}"]
+    else:
+        urls += [f"https://www.facebook.com/reel/{vid}", f"https://m.facebook.com/watch/?v={vid}"]
+    return urls
