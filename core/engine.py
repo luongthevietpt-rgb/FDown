@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import os
 import random
+import subprocess
 import threading
 import time
 from contextlib import nullcontext
@@ -13,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import yt_dlp
 
-from . import platforms, scanner
+from . import douyin as DY, platforms, scanner
 from . import license as LIC
 from .updater import Updater
 from .paths import COOKIE_FILE, SETTINGS_FILE, default_download_dir, find_tool
@@ -72,6 +73,9 @@ class Engine:
         self.scan_stop = threading.Event()
         self.login_running = False
         self.logged_in = scanner.is_logged_in_file()
+        self.dy_logged_in = DY.is_logged_in_file()
+        self.dy_login_running = False
+        self.dy_pool = ThreadPoolExecutor(max_workers=1)   # Douyin dùng cửa sổ trình duyệt: lần lượt từng việc
         self.settings = dict(DEFAULT_SETTINGS)
         if SETTINGS_FILE.exists():
             try:
@@ -123,6 +127,8 @@ class Engine:
                 "scan": dict(self.scan_state),
                 "logged_in": self.logged_in,
                 "login_running": self.login_running,
+                "dy_logged_in": self.dy_logged_in,
+                "dy_login_running": self.dy_login_running,
                 "settings": self.settings,
                 "logs": self.logs[-60:],
                 "tools": {"ffmpeg": bool(self.ffmpeg), "aria2c": bool(self.aria2c)},
@@ -132,7 +138,7 @@ class Engine:
                 "telegram": self.tg.public_state() if self.tg else {},
             }
             if since != self.version:
-                st["items"] = [self.items[i] for i in self.order]
+                st["items"] = [{k: v for k, v in self.items[i].items() if k != "dl"} for i in self.order]
             return st
 
     # ---------- đăng nhập ----------
@@ -152,6 +158,29 @@ class Engine:
                 self.login_running = False
                 self.bump()
         threading.Thread(target=run, daemon=True).start()
+
+    def login_dy(self):
+        if self.dy_login_running:
+            return
+        self.dy_login_running = True
+        self.bump()
+
+        def run():
+            try:
+                self.dy_logged_in = DY.login_flow(self.log)
+                self.log("Đăng nhập Douyin: " + ("OK" if self.dy_logged_in else "chưa thành công"))
+            except Exception as e:
+                self.log(f"Lỗi đăng nhập Douyin: {e}")
+            finally:
+                self.dy_login_running = False
+                self.bump()
+        threading.Thread(target=run, daemon=True).start()
+
+    def logout_dy(self):
+        DY.logout()
+        self.dy_logged_in = False
+        self.log("Đã đăng xuất Douyin (xoá cookie Douyin của FDown).")
+        self.bump()
 
     def import_cookies(self, text):
         if "facebook.com" not in text:
@@ -194,6 +223,11 @@ class Engine:
             kind, vid = fb_single
             self.add_items([{"id": vid, "kind": kind, "platform": "fb", "url": scanner.canonical_url(kind, vid), "owner": "Facebook"}])
             return vid
+        if platform == "dy" and single:
+            vid = single[1]
+            self.add_items([{"id": f"dy_{vid}", "vid": vid, "kind": "video", "platform": "dy", "url": url,
+                             "owner": "Douyin", "title": f"Douyin {vid}"}])
+            return f"dy_{vid}"
         if single:
             kind, vid = single
             key = f"{platform}_{vid or abs(hash(url))}"
@@ -203,9 +237,9 @@ class Engine:
             return key
         kinds = kinds or self.settings["kinds"]
         self.scan_stop.clear()
-        pname = {"fb": "Facebook", "yt": "YouTube", "tt": "TikTok"}[platform]
+        pname = {"fb": "Facebook", "yt": "YouTube", "tt": "TikTok", "dy": "Douyin"}[platform]
         self.scan_state = {"running": True, "target": target, "found": 0, "platform": platform,
-                           "phase": "Đang mở trình duyệt..." if platform == "fb" else f"Đang kết nối {pname}..."}
+                           "phase": "Đang mở trình duyệt..." if platform in ("fb", "dy") else f"Đang kết nối {pname}..."}
         self.bump()
 
         def run():
@@ -214,13 +248,17 @@ class Engine:
                     name, n = scanner.scan(target, kinds, int(limit or 0), not self.settings["show_browser"],
                                            self.add_items, self._scan_log, self.scan_stop)
                     self.logged_in = scanner.is_logged_in_file()
+                elif platform == "dy":
+                    name, n = DY.scan(url, int(limit or 0), self.add_items, self._scan_log, self.scan_stop)
+                    self.dy_logged_in = DY.is_logged_in_file()
                 else:
                     name, n = platforms.scan(platform, url, kinds, int(limit or 0),
                                              self.add_items, self._scan_log, self.scan_stop)
                 self.log(f"Quét xong {name} ({pname}): {n} video.")
                 if n == 0:
-                    tip = ("Hãy đăng nhập Facebook hoặc bật 'Hiện trình duyệt khi quét' để kiểm tra."
-                           if platform == "fb" else "Kiểm tra lại link kênh hoặc thử lại sau ít phút.")
+                    tip = {"fb": "Hãy đăng nhập Facebook hoặc bật 'Hiện trình duyệt khi quét' để kiểm tra.",
+                       "dy": "Hãy Đăng nhập Douyin (⚙ Cài đặt) rồi quét lại."}.get(
+                    platform, "Kiểm tra lại link kênh hoặc thử lại sau ít phút.")
                     self.log("Không tìm thấy video. " + tip)
             except Exception as e:
                 self.log(f"Lỗi khi quét: {e}")
@@ -250,6 +288,13 @@ class Engine:
                 self.items[it["id"]] = base
                 self.order.append(it["id"])
                 # TikTok đã có đủ thông tin từ danh sách; FB/YouTube cần lấy thêm ngày đăng, view...
+                if p == "dy":
+                    if base.get("dl"):
+                        base["status"] = "ready"
+                    else:
+                        base["status"] = "info"
+                        self.dy_pool.submit(self._fetch_dy, it["id"])
+                    continue
                 need = force_info or p == "fb" or (p == "yt") or not base.get("timestamp")
                 if need:
                     (self.yt_pool if p == "yt" else self.info_pool).submit(self._fetch_info, it["id"])
@@ -296,6 +341,80 @@ class Engine:
                 os.remove(c)
             except OSError:
                 pass
+
+    def _fetch_dy(self, key):
+        it = self.items.get(key)
+        if not it:
+            return False
+        try:
+            self.log(f"Douyin: đang lấy video {it['vid']} (cửa sổ trình duyệt sẽ mở)…")
+            got = DY.fetch_one(it["vid"], self.log, threading.Event())
+        except Exception as e:
+            got, err = None, str(e)
+        else:
+            err = ""
+        with self.lock:
+            if got:
+                got.pop("id", None)
+                got.pop("status", None)
+                it.update(got)
+                it["error"] = ""
+                if it["status"] in ("info", "error"):
+                    it["status"] = "ready"
+            else:
+                it["error"] = "Không lấy được video Douyin — hãy Đăng nhập Douyin (⚙ Cài đặt) rồi thử lại." + (f" ({err[:80]})" if err else "")
+                if it["status"] == "info":
+                    it["status"] = "error"
+            self.bump()
+        self.dy_logged_in = DY.is_logged_in_file()
+        return bool(got)
+
+    def _download_dy(self, vid, it, folder, s):
+        # đợi lấy xong thông tin (link 1 video vừa dán)
+        t0 = time.time()
+        while not it.get("dl") and time.time() - t0 < 240:
+            if self.dl_cancel.is_set():
+                raise Cancelled()
+            if it.get("error") and not it.get("dl"):
+                raise RuntimeError(it["error"])
+            time.sleep(1)
+        if not it.get("dl"):
+            raise RuntimeError("Hết thời gian chờ lấy video Douyin.")
+        day = time.strftime("%Y-%m-%d", time.localtime(it["timestamp"])) if it.get("timestamp") else "NA"
+        base = os.path.join(folder, f"{day} - {_safe(it.get('title') or 'douyin', 80)} [{it['vid']}]")
+        path = base + ".mp4"
+
+        def prog(done, total, speed):
+            with self.lock:
+                it["speed"] = speed
+                if total:
+                    it["progress"] = round(done / total * 100, 1)
+                    it["size"] = total
+                    it["eta"] = int((total - done) / speed) if speed else None
+                self.bump()
+
+        for attempt in range(2):
+            fmt = DY.pick_format(it["dl"], s["quality"])
+            try:
+                if not os.path.exists(path):
+                    DY.download(fmt, path, prog, self.dl_cancel.is_set)
+                break
+            except InterruptedError:
+                raise Cancelled()
+            except Exception:
+                if attempt:
+                    raise
+                # link video Douyin hết hạn -> lấy lại rồi thử lần nữa
+                f = self.dy_pool.submit(self._fetch_dy, vid)
+                if not f.result(timeout=300):
+                    raise
+        if s["quality"] == "audio" and self.ffmpeg:
+            mp3 = base + ".mp3"
+            subprocess.run([self.ffmpeg, "-y", "-loglevel", "error", "-i", path, "-vn", "-b:a", "192k", mp3],
+                           creationflags=0x08000000, check=True)
+            os.remove(path)
+            path = mp3
+        return path
 
     def _fetch_info(self, vid):
         it = self.items.get(vid)
@@ -409,6 +528,12 @@ class Engine:
                         it["file"] = d.get("filename", "")
                         self.bump()
 
+            if it.get("platform") == "dy":
+                path = self._download_dy(vid, it, folder, s)
+                with self.lock:
+                    it.update(status="done", progress=100, speed=0, eta=None, file=path, size=os.path.getsize(path))
+                    self.bump()
+                return
             o = self._ydl_base(it.get("platform", "fb"))
             dl_opts = o
             o.update({

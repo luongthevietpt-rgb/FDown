@@ -13,7 +13,7 @@
     <img src="logo.svg" alt="FDown" class="logo">
     <div>
       <div class="brand-name">F<span>Down</span></div>
-      <div class="brand-sub">Facebook · TikTok · YouTube <span id="appVer" class="ver"></span></div>
+      <div class="brand-sub">Facebook · TikTok · YouTube · Douyin <span id="appVer" class="ver"></span></div>
     </div>
   </div>
   <div class="top-actions">
@@ -40,11 +40,12 @@
     <span class="plat fb" data-p="fb"><i></i>Facebook</span>
     <span class="plat tt" data-p="tt"><i></i>TikTok</span>
     <span class="plat yt" data-p="yt"><i></i>YouTube</span>
+    <span class="plat dy" data-p="dy"><i></i>Douyin</span>
     <span class="muted plat-hint">Tự nhận diện theo link</span>
   </div>
   <form id="scanForm" class="search">
     <svg class="search-ic" viewBox="0 0 24 24"><path d="M10 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm0-2a8 8 0 1 0 4.9 14.3l5.4 5.4 1.4-1.4-5.4-5.4A8 8 0 0 0 10 2z"/></svg>
-    <input id="url" autocomplete="off" placeholder="Dán link kênh: facebook.com/tenpage · tiktok.com/@tenkenh · youtube.com/@tenkenh  (hoặc link 1 video)" >
+    <input id="url" autocomplete="off" placeholder="Dán link kênh: facebook.com/tenpage · tiktok.com/@tenkenh · youtube.com/@tenkenh · douyin.com/user/…  (hoặc link 1 video)" >
     <button type="button" id="btnPaste" class="ghost small" title="Dán từ clipboard">Dán</button>
     <button type="submit" id="btnScan" class="primary">
       <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3V4h2v6h-6V8h2.9A6 6 0 1 0 18 12h2a8 8 0 0 1-16 0z"/></svg>
@@ -72,6 +73,7 @@
       <button data-p="fb">FB</button>
       <button data-p="tt">TikTok</button>
       <button data-p="yt">YouTube</button>
+      <button data-p="dy">Douyin</button>
     </div>
     <div class="seg" id="filterSeg">
       <button data-f="all" class="on">Tất cả</button>
@@ -177,6 +179,12 @@
         <button class="ghost" id="btnCookies">Nhập cookies.txt</button>
         <button class="ghost danger-t" id="btnLogout">Đăng xuất</button>
       </div>
+      <label>Tài khoản Douyin <span class="muted" id="dyState"></span></label>
+      <div class="row wrap">
+        <button class="primary" id="btnDyLogin">Đăng nhập Douyin</button>
+        <button class="ghost danger-t" id="btnDyLogout">Đăng xuất Douyin</button>
+      </div>
+      <p class="hint">Douyin hay yêu cầu đăng nhập / xác minh: khi quét, cửa sổ trình duyệt sẽ hiện ra — nếu có captcha hãy tự kéo, FDown đợi bạn.</p>
       <label>Điều khiển qua Telegram</label>
       <div class="tg-box">
         <label class="tog"><input type="checkbox" id="setTg"><span>Bật điều khiển từ xa qua bot Telegram riêng của bạn</span></label>

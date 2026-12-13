@@ -86,13 +86,13 @@ function updateCard(el, it) {
   }
   const pf = it.platform || 'fb';
   const k = el.querySelector('.b-kind'); k.textContent = it.kind === 'reel' ? (pf === 'yt' ? 'SHORTS' : 'REELS') : 'VIDEO'; k.className = 'badge b-kind ' + it.kind;
-  const pb = el.querySelector('.b-plat'); pb.textContent = { fb: 'FB', tt: 'TikTok', yt: 'YouTube' }[pf]; pb.className = 'badge b-plat ' + pf;
-  const v = el.querySelector('.b-views'); v.innerHTML = it.views != null ? EYE + fmtNum(it.views) : ''; v.style.display = it.views != null ? '' : 'none';
+  const pb = el.querySelector('.b-plat'); pb.textContent = { fb: 'FB', tt: 'TikTok', yt: 'YouTube', dy: 'Douyin' }[pf]; pb.className = 'badge b-plat ' + pf;
+  const v = el.querySelector('.b-views'); v.innerHTML = it.views != null ? (it.metric === 'likes' ? '♥ ' : EYE) + fmtNum(it.views) : ''; v.style.display = it.views != null ? '' : 'none';
   const d = el.querySelector('.b-dur'); d.textContent = fmtDur(it.duration); d.style.display = it.duration ? '' : 'none';
   el.querySelector('.title').textContent = it.title || 'Video ' + it.id;
   el.querySelector('.title').title = it.title || '';
   el.querySelector('.d').textContent = fmtDate(it.timestamp) || (it.status === 'info' ? '' : 'Không rõ ngày');
-  el.querySelector('.o').textContent = it.views != null ? fmtNum(it.views) + ' lượt xem' : '';
+  el.querySelector('.o').textContent = it.views != null ? fmtNum(it.views) + (it.metric === 'likes' ? ' lượt thích' : ' lượt xem') : '';
   el.querySelector('.bar').style.visibility = ['downloading', 'done', 'queued'].includes(it.status) ? 'visible' : 'hidden';
   el.querySelector('.bar i').style.width = (it.status === 'done' ? 100 : it.progress || 0) + '%';
   const st = el.querySelector('.st'); st.className = 'st ' + stClass(it.status); st.innerHTML = statusHTML(it);
@@ -162,6 +162,7 @@ async function poll() {
     chip.classList.toggle('on', s.logged_in);
     chip.classList.toggle('busy', s.login_running);
     $('#loginText').textContent = s.login_running ? 'Đang chờ đăng nhập...' : s.logged_in ? 'Đã đăng nhập Facebook' : 'Chưa đăng nhập';
+    $('#dyState').textContent = s.dy_login_running ? '· đang chờ đăng nhập…' : s.dy_logged_in ? '· đã đăng nhập ✔' : '· chưa đăng nhập';
     // quét
     const sc = s.scan;
     const btn = $('#btnScan');
@@ -188,7 +189,7 @@ $('#scanForm').addEventListener('submit', async e => {
   e.preventDefault();
   if ($('#btnScan').classList.contains('scanning')) { await api('stop_scan'); return; }
   const url = $('#url').value.trim();
-  if (!url) { toast('Hãy dán link Page hoặc nick Facebook', true); $('#url').focus(); return; }
+  if (!url) { toast('Hãy dán link kênh hoặc video (Facebook, TikTok, YouTube, Douyin)', true); $('#url').focus(); return; }
   const kinds = [];
   if ($('#kVideo').checked) kinds.push('video');
   if ($('#kReel').checked) kinds.push('reel');
@@ -199,7 +200,7 @@ $('#scanForm').addEventListener('submit', async e => {
 });
 $('#btnPaste').onclick = async () => { try { $('#url').value = await navigator.clipboard.readText(); $('#url').focus(); } catch { toast('Không đọc được clipboard, hãy Ctrl+V', true); } };
 $$('#platSeg button').forEach(b => b.onclick = () => { $$('#platSeg button').forEach(x => x.classList.remove('on')); b.classList.add('on'); state.plat = b.dataset.p; render(); });
-function detectPlat(v) { v = v.toLowerCase(); if (/youtu\.?be/.test(v)) return 'yt'; if (v.includes('tiktok.com') || /^@/.test(v.trim())) return 'tt'; if (v.trim()) return 'fb'; return ''; }
+function detectPlat(v) { v = v.toLowerCase(); if (v.includes('douyin.com')) return 'dy'; if (/youtu\.?be/.test(v)) return 'yt'; if (v.includes('tiktok.com') || /^@/.test(v.trim())) return 'tt'; if (v.trim()) return 'fb'; return ''; }
 $('#url').addEventListener('input', () => { const p = detectPlat($('#url').value); $$('#plats .plat').forEach(x => x.classList.toggle('on', x.dataset.p === p)); });
 $('#sort').onchange = e => { state.sort = e.target.value; render(); };
 $('#q').oninput = e => { state.q = e.target.value; render(); };
@@ -244,6 +245,8 @@ $('#btnSave').onclick = async () => {
 $('#btnLogin').onclick = async () => { await api('login'); $('#settingsModal').classList.add('hidden'); toast('Đang mở trình duyệt, hãy đăng nhập rồi đóng cửa sổ đó'); };
 $('#btnCookies').onclick = async () => { const r = await api('import_cookies'); if (r.path) toast('Đã nhập cookies'); };
 $('#btnLogout').onclick = async () => { await api('logout'); toast('Đã đăng xuất'); };
+$('#btnDyLogin').onclick = async () => { await api('login_dy'); $('#settingsModal').classList.add('hidden'); toast('Đang mở trình duyệt: bấm 登录 và quét mã QR bằng app Douyin, xong đóng cửa sổ'); };
+$('#btnDyLogout').onclick = async () => { await api('logout_dy'); toast('Đã đăng xuất Douyin'); };
 $$('[data-close]').forEach(b => b.onclick = () => b.closest('.modal').classList.add('hidden'));
 $$('.modal').forEach(m => m.addEventListener('mousedown', e => { if (e.target === m) m.classList.add('hidden'); }));
 document.addEventListener('keydown', e => {

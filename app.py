@@ -176,6 +176,10 @@ class Handler(BaseHTTPRequestHandler):
             e.login()
         elif path == "/api/logout":
             e.logout()
+        elif path == "/api/login_dy":
+            e.login_dy()
+        elif path == "/api/logout_dy":
+            e.logout_dy()
         elif path == "/api/import_cookies":
             p = pick_file()
             if p:

@@ -10,6 +10,8 @@ TT_HOSTS = ("tiktok.com",)
 
 def detect(raw):
     s = raw.strip().lower()
+    if "douyin.com" in s:
+        return "dy"
     if any(h in s for h in YT_HOSTS):
         return "yt"
     if any(h in s for h in TT_HOSTS):
@@ -82,6 +84,10 @@ def resolve(raw):
     p = detect(raw)
     if p == "fb":
         return p, raw, None
+    if p == "dy":
+        from . import douyin
+        url, single = douyin.resolve(raw)
+        return p, url, single
     url = _fix_url(raw)
     single = yt_single(url) if p == "yt" else tt_single(url)
     return p, url, single

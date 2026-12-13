@@ -18,7 +18,7 @@ import urllib.request
 import uuid
 
 URL_RE = re.compile(r"(https?://\S+|(?:www\.)?(?:facebook|fb|tiktok|youtube|youtu)\.\S+|@[\w.\-]{2,})", re.I)
-PLAT = {"fb": "Facebook", "tt": "TikTok", "yt": "YouTube"}
+PLAT = {"fb": "Facebook", "tt": "TikTok", "yt": "YouTube", "dy": "Douyin"}
 QUAL = ["best", "1080", "720", "480", "audio"]
 QUAL_LABEL = {"best": "Cao nhất", "1080": "1080p", "720": "720p", "480": "480p", "audio": "MP3"}
 
