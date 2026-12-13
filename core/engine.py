@@ -5,8 +5,10 @@ import re
 import shutil
 import tempfile
 import os
+import random
 import threading
 import time
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
 import yt_dlp
@@ -46,6 +48,14 @@ class Cancelled(Exception):
     pass
 
 
+# Facebook hay trả trang thiếu dữ liệu khi bị đọc dồn dập -> thử lại; video cần đăng nhập -> báo rõ, không thử lại
+RETRY_RE = re.compile(r"No video found|Cannot parse data|HTTP Error 429|HTTP Error 5\d\d|timed out|Connection (reset|aborted)"
+                      r"|Unable to download (webpage|JSON)|Unable to extract", re.I)
+LOGIN_RE = re.compile(r"age-restricted|requires authentication|login required|must be logged|log in to|"
+                      r"registered users|cookies-from-browser", re.I)
+FB_PAGE_LIMIT = 3   # số trang Facebook đọc cùng lúc (file video vẫn tải song song theo cài đặt)
+
+
 class Engine:
     def __init__(self):
         self.lock = threading.RLock()
@@ -58,6 +68,7 @@ class Engine:
         self.yt_pool = ThreadPoolExecutor(max_workers=4)
         self.dl_pool = None
         self.dl_cancel = threading.Event()
+        self.fb_gate = threading.Semaphore(FB_PAGE_LIMIT)
         self.scan_stop = threading.Event()
         self.login_running = False
         self.logged_in = scanner.is_logged_in_file()
@@ -202,6 +213,7 @@ class Engine:
                 if platform == "fb":
                     name, n = scanner.scan(target, kinds, int(limit or 0), not self.settings["show_browser"],
                                            self.add_items, self._scan_log, self.scan_stop)
+                    self.logged_in = scanner.is_logged_in_file()
                 else:
                     name, n = platforms.scan(platform, url, kinds, int(limit or 0),
                                              self.add_items, self._scan_log, self.scan_stop)
@@ -259,6 +271,23 @@ class Engine:
             o["ffmpeg_location"] = self.ffmpeg
         return o
 
+    def _extract(self, ydl, url, platform, cancel=None):
+        """extract_info(download=False) có giới hạn số trang Facebook cùng lúc + tự thử lại khi bị chặn tạm."""
+        tries = 4 if platform == "fb" else 2
+        for n in range(tries):
+            if cancel and cancel():
+                raise Cancelled()
+            try:
+                with (self.fb_gate if platform == "fb" else nullcontext()):
+                    return ydl.extract_info(url, download=False)
+            except Cancelled:
+                raise
+            except Exception as e:
+                msg = str(e)
+                if LOGIN_RE.search(msg) or not RETRY_RE.search(msg) or n == tries - 1:
+                    raise
+                time.sleep(3 * 2 ** n + random.random() * 3)
+
     @staticmethod
     def _cleanup(o):
         c = o.get("cookiefile")
@@ -275,7 +304,7 @@ class Engine:
         o = self._ydl_base(it.get("platform", "fb"))
         try:
             with yt_dlp.YoutubeDL(o) as ydl:
-                info = ydl.extract_info(it["url"], download=False)
+                info = self._extract(ydl, it["url"], it.get("platform", "fb"))
             self.info_cache[vid] = (time.time(), info)
             with self.lock:
                 title = _clean_title(info.get("title") or info.get("description") or "")
@@ -308,6 +337,8 @@ class Engine:
                 if it["status"] == "info":
                     it["status"] = "ready"   # vẫn cho phép thử tải
                     it["error"] = "Không lấy được thông tin: " + _short(e)
+                    if LOGIN_RE.search(str(e)):
+                        it["error"] = _short(e)
                 self.bump()
         finally:
             self._cleanup(o)
@@ -412,7 +443,9 @@ class Engine:
                 if info is None:
                     for u in _url_variants(it):
                         try:
-                            info = ydl.extract_info(u, download=True)
+                            raw = self._extract(ydl, u, it.get("platform", "fb"), self.dl_cancel.is_set)
+                            self.info_cache[vid] = (time.time(), copy.deepcopy(raw))
+                            info = ydl.process_ie_result(raw, download=True)
                             break
                         except Cancelled:
                             raise
@@ -420,6 +453,8 @@ class Engine:
                             errors.append(ex)
                             if self.dl_cancel.is_set():
                                 raise Cancelled()
+                            if LOGIN_RE.search(str(ex)):
+                                break
                             time.sleep(1.5)
                 if info is None:
                     raise errors[-1]
@@ -463,6 +498,11 @@ class Engine:
 
 def _short(e):
     s = str(e).replace("ERROR: ", "")
+    if LOGIN_RE.search(s):
+        return "Video giới hạn độ tuổi / riêng tư — cần Đăng nhập Facebook (⚙ Cài đặt) rồi bấm Tải lại."
+    if "No video found" in s or "Cannot parse data" in s:
+        return "Facebook tạm thời không trả video (đọc quá nhanh). Đợi 1–2 phút rồi bấm Tải lại."
+    s = re.sub(r";?\s*please report this issue.*$", "", s, flags=re.S)
     return s[:220]
 
 
