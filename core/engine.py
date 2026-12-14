@@ -129,6 +129,7 @@ class Engine:
                 "login_running": self.login_running,
                 "dy_logged_in": self.dy_logged_in,
                 "dy_login_running": self.dy_login_running,
+                "dy_bookmarklet": DY.BOOKMARKLET,
                 "settings": self.settings,
                 "logs": self.logs[-60:],
                 "tools": {"ffmpeg": bool(self.ffmpeg), "aria2c": bool(self.aria2c)},
@@ -209,6 +210,13 @@ class Engine:
         if not target:
             raise ValueError("Bạn chưa nhập link")
         self.require_license()
+        links = re.findall(r"https?://[^\s<>\"']+", target)
+        if len(links) > 1:
+            if self.scan_state["running"]:
+                raise RuntimeError("Đang quét, vui lòng đợi")
+            return self._start_multi(links, clear)
+        if len(links) == 1 and links[0] != target:
+            target = links[0]   # vd. đoạn chữ chia sẻ của app Douyin/TikTok có kèm link
         platform, url, single = platforms.resolve(target)
         if platform == "fb":
             fb_single = scanner.detect_single(target)
@@ -257,7 +265,7 @@ class Engine:
                 self.log(f"Quét xong {name} ({pname}): {n} video.")
                 if n == 0:
                     tip = {"fb": "Hãy đăng nhập Facebook hoặc bật 'Hiện trình duyệt khi quét' để kiểm tra.",
-                       "dy": "Hãy Đăng nhập Douyin (⚙ Cài đặt) rồi quét lại."}.get(
+                       "dy": "Lấy cả kênh Douyin bằng nút 'Lấy link Douyin' (⚙ Cài đặt → Douyin) rồi dán vào FDown."}.get(
                     platform, "Kiểm tra lại link kênh hoặc thử lại sau ít phút.")
                     self.log("Không tìm thấy video. " + tip)
             except Exception as e:
@@ -275,7 +283,8 @@ class Engine:
     def stop_scan(self):
         self.scan_stop.set()
 
-    def add_items(self, lst, force_info=False):
+    def add_items(self, lst, force_info=False, dy_fetch=True):
+        dy_wait = []
         with self.lock:
             for it in lst:
                 if it["id"] in self.items:
@@ -293,7 +302,7 @@ class Engine:
                         base["status"] = "ready"
                     else:
                         base["status"] = "info"
-                        self.dy_pool.submit(self._fetch_dy, it["id"])
+                        dy_wait.append(it["id"])
                     continue
                 need = force_info or p == "fb" or (p == "yt") or not base.get("timestamp")
                 if need:
@@ -302,6 +311,8 @@ class Engine:
                     base["status"] = "ready"
             self.scan_state["found"] = len(self.order)
             self.bump()
+        if dy_wait and dy_fetch:
+            self.dy_pool.submit(self._fetch_dy_many, dy_wait)   # cả loạt trong 1 cửa sổ trình duyệt
 
     def _ydl_base(self, platform="fb"):
         o = {"quiet": True, "no_warnings": True, "noprogress": True, "retries": 10,
@@ -343,31 +354,88 @@ class Engine:
                 pass
 
     def _fetch_dy(self, key):
-        it = self.items.get(key)
-        if not it:
-            return False
+        return self._fetch_dy_many([key]) > 0
+
+    def _fetch_dy_many(self, keys, stop=None):
+        items = {self.items[k]["vid"]: self.items[k] for k in keys if k in self.items}
+        if not items:
+            return 0
+        self.log(f"Douyin: đang lấy {len(items)} video (cửa sổ trình duyệt sẽ mở)…")
+
+        def on_item(vid, got):
+            it = items.get(str(vid))
+            if not it:
+                return
+            with self.lock:
+                if got:
+                    got = dict(got)
+                    got.pop("id", None)
+                    got.pop("status", None)
+                    it.update(got)
+                    it["error"] = ""
+                    if it["status"] in ("info", "error"):
+                        it["status"] = "ready"
+                else:
+                    it["error"] = "Không lấy được video Douyin (video riêng tư/đã xoá, hoặc cần Đăng nhập Douyin)."
+                    if it["status"] == "info":
+                        it["status"] = "error"
+                self.bump()
+        n = 0
         try:
-            self.log(f"Douyin: đang lấy video {it['vid']} (cửa sổ trình duyệt sẽ mở)…")
-            got = DY.fetch_one(it["vid"], self.log, threading.Event())
+            n = DY.fetch_many(list(items), on_item, self.log, stop or threading.Event())
         except Exception as e:
-            got, err = None, str(e)
-        else:
-            err = ""
+            self.log(f"Douyin lỗi: {e}")
         with self.lock:
-            if got:
-                got.pop("id", None)
-                got.pop("status", None)
-                it.update(got)
-                it["error"] = ""
-                if it["status"] in ("info", "error"):
-                    it["status"] = "ready"
-            else:
-                it["error"] = "Không lấy được video Douyin — hãy Đăng nhập Douyin (⚙ Cài đặt) rồi thử lại." + (f" ({err[:80]})" if err else "")
+            for it in items.values():
                 if it["status"] == "info":
                     it["status"] = "error"
+                    it["error"] = it["error"] or "Không lấy được video Douyin."
             self.bump()
         self.dy_logged_in = DY.is_logged_in_file()
-        return bool(got)
+        return n
+
+    def _start_multi(self, links, clear):
+        """Dán nhiều link cùng lúc (vd. danh sách copy bằng nút 'Lấy link Douyin')."""
+        if clear:
+            with self.lock:
+                self.items = {k: v for k, v in self.items.items() if v["status"] in ("downloading", "queued")}
+                self.order = [i for i in self.order if i in self.items]
+                self.bump()
+        dy, skipped = [], 0
+        for link in dict.fromkeys(links):
+            try:
+                p, url, single = platforms.resolve(link)
+            except Exception:
+                skipped += 1
+                continue
+            if p == "dy" and single:
+                dy.append({"id": f"dy_{single[1]}", "vid": single[1], "kind": "video", "platform": "dy", "url": url,
+                           "owner": "Douyin", "title": f"Douyin {single[1]}"})
+            elif single or (p == "fb" and scanner.detect_single(link)):
+                self.start_scan(link, clear=False)
+            else:
+                skipped += 1
+        if skipped:
+            self.log(f"Bỏ qua {skipped} link không phải link 1 video (link kênh hãy dán riêng).")
+        if not dy:
+            return None
+        self.add_items(dy, dy_fetch=False)
+        keys = [d["id"] for d in dy]
+        self.scan_stop.clear()
+        self.scan_state = {"running": True, "target": f"{len(keys)} link Douyin", "found": len(self.order),
+                           "platform": "dy", "phase": f"Douyin: đang lấy {len(keys)} video..."}
+        self.bump()
+
+        def run():
+            try:
+                n = self._fetch_dy_many(keys, self.scan_stop)
+                self.log(f"Douyin: lấy xong {n}/{len(keys)} video.")
+            finally:
+                self.scan_state["running"] = False
+                self.scan_state["phase"] = "Hoàn tất"
+                self.bump()
+        threading.Thread(target=run, daemon=True).start()
+        return keys[0]
 
     def _download_dy(self, vid, it, folder, s):
         # đợi lấy xong thông tin (link 1 video vừa dán)

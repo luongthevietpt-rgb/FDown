@@ -9,7 +9,7 @@ Dán link **kênh** → FDown tự quét toàn bộ video → sắp xếp **mớ
 | Facebook | `facebook.com/tenpage`, `profile.php?id=…`, link video/reel | Video, Reels |
 | TikTok | `tiktok.com/@tenkenh` (hoặc gõ `@tenkenh`), link video | Toàn bộ video |
 | YouTube | `youtube.com/@kenh`, `/channel/…`, playlist, link video/shorts | Video, Shorts |
-| Douyin | `douyin.com/user/…`, link video, link chia sẻ `v.douyin.com/…` | Toàn bộ video (bản gốc không logo) |
+| Douyin | link video, link chia sẻ `v.douyin.com/…`, danh sách link từ nút **Lấy link Douyin** | Bản gốc không logo |
 
 ## Cài đặt
 Tải **`FDown-Setup-x.y.z.exe`** ở trang [Releases](https://github.com/luongthevietpt-rgb/FDown/releases/latest) và chạy. Không cần quyền Admin, đã kèm sẵn ffmpeg.
@@ -20,6 +20,7 @@ Bộ cài chưa được ký số nên Windows SmartScreen có thể cảnh báo
 ## Cách dùng
 1. Facebook: bấm **Đăng nhập Facebook** (góc phải) và tự đăng nhập trong cửa sổ riêng của FDown – chỉ 1 lần. TikTok/YouTube không cần đăng nhập.
    Douyin: ⚙ Cài đặt → **Đăng nhập Douyin** (quét mã QR bằng app Douyin). Khi quét Douyin, cửa sổ trình duyệt hiện ra; nếu Douyin hỏi xác minh (captcha) thì bạn tự kéo, FDown đợi rồi quét tiếp. Douyin không công khai lượt xem nên xếp hạng theo **lượt thích**.
+   **Lấy cả kênh Douyin:** Douyin chặn danh sách video với trình duyệt do phần mềm điều khiển, nên dùng nút **Lấy link Douyin** (⚙ Cài đặt): kéo lên thanh dấu trang → mở kênh trong trình duyệt thường → bấm nút (tự cuộn và copy mọi link) → dán vào FDown. Có thể dán nhiều link một lúc.
 2. Dán link kênh → **Quét video**.
 3. Lọc theo nền tảng, Video / Reels-Shorts, tìm theo tiêu đề; sắp xếp Mới nhất / Xem nhiều nhất / Cũ nhất / Dài / Ngắn.
 4. Tick chọn, *Chọn tất cả* hoặc *Chọn nhanh top 10/20/50/100* → **Tải xuống**.

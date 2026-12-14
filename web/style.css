@@ -189,6 +189,9 @@ pre#logBox{margin:0;padding:16px 20px;overflow:auto;font:12.5px/1.6 Consolas,mon
 .plat.on{color:var(--text);border-color:var(--or);background:var(--or-soft)}
 .plat-hint{margin-left:6px;font-size:12px}
 .b-plat{top:34px;right:8px;font-size:10.5px;padding:1px 6px}
+.bm-box{background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;margin-top:4px}
+.bm-box ol{margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.bm{display:inline-block;background:linear-gradient(135deg,#ffa03a,#ff5a00);color:#fff!important;font-weight:700;padding:4px 10px;border-radius:8px;text-decoration:none;cursor:grab;margin:0 4px}
 .b-plat.dy{background:#161823;color:#fff;box-shadow:inset 0 0 0 1px #fe2c55}.b-plat.fb{background:#1877f2;color:#fff}.b-plat.tt{background:#111;color:#fff;box-shadow:inset 0 0 0 1px #25f4ee}.b-plat.yt{background:#ff0033;color:#fff}
 .update-bar{display:flex;align-items:center;gap:14px;margin:10px 24px 0;padding:10px 16px;border-radius:12px;background:linear-gradient(90deg,rgba(255,122,26,.18),rgba(255,122,26,.05));border:1px solid var(--or)}
 .update-bar .muted{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

@@ -162,6 +162,7 @@ async function poll() {
     chip.classList.toggle('on', s.logged_in);
     chip.classList.toggle('busy', s.login_running);
     $('#loginText').textContent = s.login_running ? 'Đang chờ đăng nhập...' : s.logged_in ? 'Đã đăng nhập Facebook' : 'Chưa đăng nhập';
+    if (s.dy_bookmarklet) state.dyBm = s.dy_bookmarklet;
     $('#dyState').textContent = s.dy_login_running ? '· đang chờ đăng nhập…' : s.dy_logged_in ? '· đã đăng nhập ✔' : '· chưa đăng nhập';
     // quét
     const sc = s.scan;
@@ -229,6 +230,7 @@ function openSettings() {
   const t = state.tools || {};
   $('#toolsInfo').innerHTML = `<span class="${t.ffmpeg ? 'y' : 'n'}">${t.ffmpeg ? '✔' : '⚠'} ffmpeg ${t.ffmpeg ? '' : '(cần để ghép HD)'}</span><span class="${t.aria2c ? 'y' : 'n'}">${t.aria2c ? '✔ aria2c (tăng tốc)' : '○ aria2c chưa có – tuỳ chọn tăng tốc'}</span>`;
   $('#setAutoUpd').checked = s.auto_update !== false;
+  if (state.dyBm) $('#dyBm').setAttribute('href', state.dyBm);
   $('#setTg').checked = !!s.tg_enabled; $('#setTgToken').value = s.tg_token || ''; $('#setTgFile').checked = !!s.tg_send_file;
   const u = state.update || {};
   $('#verInfo').textContent = 'Đang dùng v' + (u.current || '?') + (u.available ? ' · có bản mới v' + u.latest : u.checked ? ' · đã là bản mới nhất' : '');
@@ -246,6 +248,8 @@ $('#btnLogin').onclick = async () => { await api('login'); $('#settingsModal').c
 $('#btnCookies').onclick = async () => { const r = await api('import_cookies'); if (r.path) toast('Đã nhập cookies'); };
 $('#btnLogout').onclick = async () => { await api('logout'); toast('Đã đăng xuất'); };
 $('#btnDyLogin').onclick = async () => { await api('login_dy'); $('#settingsModal').classList.add('hidden'); toast('Đang mở trình duyệt: bấm 登录 và quét mã QR bằng app Douyin, xong đóng cửa sổ'); };
+$('#dyBm').onclick = e => { e.preventDefault(); toast('Hãy KÉO nút này lên thanh dấu trang của trình duyệt (không bấm ở đây)'); };
+$('#btnDyBmCopy').onclick = async () => { await api('copy', { text: state.dyBm || '' }); toast('Đã copy — tạo dấu trang mới, dán vào ô URL, đặt tên "Lấy link Douyin"'); };
 $('#btnDyLogout').onclick = async () => { await api('logout_dy'); toast('Đã đăng xuất Douyin'); };
 $$('[data-close]').forEach(b => b.onclick = () => b.closest('.modal').classList.add('hidden'));
 $$('.modal').forEach(m => m.addEventListener('mousedown', e => { if (e.target === m) m.classList.add('hidden'); }));

@@ -221,45 +221,165 @@ def _session(fn):
                 pass
 
 
+DOM_IDS_JS = r"""() => { let l = document.querySelectorAll('[data-e2e="user-post-list"] a[href*="/video/"]');
+  if (!l.length) l = document.querySelectorAll('main a[href*="/video/"]');
+  return [...new Set([...l].map(a => (a.href.match(/\/video\/(\d{8,})/) || [])[1]).filter(Boolean))]; }"""
+
+# Bookmarklet chạy trong trình duyệt THƯỜNG của người dùng: tự cuộn hết trang kênh rồi copy mọi link video.
+BOOKMARKLET = ("javascript:(async()=>{const q=()=>{let l=document.querySelectorAll('[data-e2e=\"user-post-list\"] a[href*=\"/video/\"]');"
+               "return l.length?l:document.querySelectorAll('a[href*=\"/video/\"]')};const g=()=>new Set([...q()]"
+               ".map(a=>(a.href.match(/video\\/(\\d{8,})/)||[])[1]).filter(Boolean));let n=-1,s=0;"
+               "while(s<6){const l=[...q()].pop();if(l)l.scrollIntoView();"
+               "window.scrollTo(0,document.body.scrollHeight);await new Promise(r=>setTimeout(r,1500));"
+               "const c=g().size;s=c===n?s+1:0;n=c;document.title='FDown: '+c+' video...';}"
+               "const t=[...g()].map(i=>'https://www.douyin.com/video/'+i).join(' ');"
+               "try{await navigator.clipboard.writeText(t);alert('FDown: da copy '+n+' link video. Dan vao FDown roi bam Quet.')}"
+               "catch(e){prompt('FDown: copy dong nay roi dan vao FDown',t)}})()")
+
+
+TABS = 3   # số thẻ mở song song khi lấy dữ liệu nhiều video
+
+
+def _detail_loop(ctx, page, ids, on_item, log, stop_event):
+    """Mở các trang video (tối đa TABS thẻ cùng lúc) trong CÙNG 1 cửa sổ, lấy dữ liệu từ API chi tiết
+    mà chính trang Douyin gọi. on_item(aweme_id, item|None) cho từng video."""
+    got = {}
+
+    def handle(resp):
+        if "/aweme/v1/web/aweme/detail/" in resp.url:
+            try:
+                d = resp.json().get("aweme_detail")
+                if d:
+                    got[str(d.get("aweme_id"))] = d
+            except Exception:
+                pass
+
+    ids = [str(i) for i in dict.fromkeys(ids)]
+    if not ids:
+        return 0
+    ctx.on("response", handle)
+    pages = [page] + [ctx.new_page() for _ in range(min(TABS, len(ids)) - 1)]
+    queue = [(v, 0) for v in ids]
+    slots, done, ok = {}, 0, 0
+
+    def finish(vid, it):
+        nonlocal done, ok
+        done += 1
+        ok += bool(it)
+        on_item(vid, it)
+        if len(ids) > 1 and (done % 5 == 0 or done == len(ids)):
+            log(f"Douyin: đã lấy {done}/{len(ids)} video...")
+
+    try:
+        while (queue or slots) and not stop_event.is_set():
+            for i, pg in enumerate(pages):
+                cur = slots.get(i)
+                if cur:
+                    vid, deadline, att = cur
+                    if vid in got:
+                        slots.pop(i)
+                        finish(vid, aweme_to_item(got[vid]))
+                    elif time.time() > deadline:
+                        slots.pop(i)
+                        if att == 0:
+                            queue.append((vid, 1))
+                        else:
+                            finish(vid, None)
+                    else:
+                        try:
+                            title = pg.title() or ""
+                        except Exception:
+                            title = ""
+                        if any(w in title for w in VERIFY_WORDS):
+                            _wait_verify(pg, log, stop_event)
+                            slots.pop(i)
+                            queue.insert(0, (vid, att))
+                if i not in slots and queue:
+                    vid, att = queue.pop(0)
+                    if vid in got:
+                        finish(vid, aweme_to_item(got[vid]))
+                        continue
+                    try:
+                        pg.goto(f"https://www.douyin.com/video/{vid}", wait_until="commit", timeout=45000)
+                    except Exception:
+                        pass
+                    slots[i] = (vid, time.time() + 15, att)
+            pages[0].wait_for_timeout(300)
+    finally:
+        try:
+            ctx.remove_listener("response", handle)
+        except Exception:
+            pass
+        for pg in pages[1:]:
+            try:
+                pg.close()
+            except Exception:
+                pass
+    return ok
+
+
+def fetch_many(ids, on_item, log, stop_event):
+    """on_item(aweme_id, item|None) cho từng video. Dùng 1 cửa sổ trình duyệt cho cả danh sách."""
+    res = {"n": 0}
+
+    def run(ctx, page):
+        res["n"] = _detail_loop(ctx, page, ids, on_item, log, stop_event)
+
+    _session(run)
+    return res["n"]
+
+
+def fetch_one(aweme_id, log, stop_event):
+    out = {}
+    fetch_many([aweme_id], lambda v, it: out.setdefault("it", it), log, stop_event)
+    return out.get("it")
+
+
 def scan(url, limit, on_items, log, stop_event):
-    """Cuộn trang kênh, gom video từ API /aweme/v1/web/aweme/post/ mà trang tự gọi."""
-    seen, state = set(), {"n": 0, "more": True, "owner": "", "last": time.time()}
+    """Quét kênh: đọc danh sách trang tự tải (API /aweme/post/). Douyin thường chặn API này với trình duyệt
+    do phần mềm điều khiển (403 'Sign Invalid') -> khi đó lấy các video đang hiện trên trang rồi báo cách lấy cả kênh."""
+    seen, state = set(), {"n": 0, "more": True, "owner": "", "blocked": False}
+
+    def add(batch):
+        batch = [it for it in batch if it and it["id"] not in seen]
+        if limit:
+            batch = batch[: max(0, limit - state["n"])]
+        for it in batch:
+            seen.add(it["id"])
+            state["owner"] = state["owner"] or it["owner"]
+        if batch:
+            state["n"] += len(batch)
+            on_items(batch)
 
     def handle(resp):
         if "/aweme/v1/web/aweme/post/" not in resp.url:
             return
+        if resp.status == 403:
+            state["blocked"] = True
+            return
         try:
             j = resp.json()
         except Exception:
+            state["blocked"] = True
             return
-        batch = []
-        for a in j.get("aweme_list") or []:
-            it = aweme_to_item(a)
-            if not it or it["id"] in seen:
-                continue
-            seen.add(it["id"])
-            state["owner"] = state["owner"] or it["owner"]
-            batch.append(it)
-        if limit:
-            batch = batch[: max(0, limit - state["n"])]
-        if batch:
-            state["n"] += len(batch)
-            state["last"] = time.time()
-            on_items(batch)
+        add([aweme_to_item(a) for a in j.get("aweme_list") or []])
         state["more"] = bool(j.get("has_more"))
 
     def run(ctx, page):
         page.on("response", handle)
         log(f"Đang mở kênh Douyin: {url}")
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(3000)
+        page.wait_for_timeout(3500)
         if not _wait_verify(page, log, stop_event):
             log("Chưa qua được bước xác minh Douyin.")
             return
+        try:
+            state["owner"] = (page.title() or "").split("的抖音")[0].strip() or ""
+        except Exception:
+            pass
         idle = 0
-        while not stop_event.is_set():
+        while not stop_event.is_set() and not state["blocked"]:
             if limit and state["n"] >= limit:
-                log(f"Đã đạt giới hạn {limit} video.")
                 break
             if not state["more"] and state["n"]:
                 break
@@ -272,43 +392,32 @@ def scan(url, limit, on_items, log, stop_event):
             else:
                 idle = 0
                 log(f"Douyin: đã thấy {state['n']} video...")
-            if idle >= 10:
+            if idle >= 6:
                 break
-        if state["n"] == 0:
-            log("Không đọc được video — hãy Đăng nhập Douyin (Cài đặt) rồi quét lại.")
+        page.remove_listener("response", handle)
+        if state["n"] == 0 or state["blocked"]:
+            try:  # đợi khung danh sách video của kênh hiện ra
+                page.wait_for_selector('[data-e2e="user-post-list"] a[href*="/video/"]', timeout=20000)
+                page.wait_for_timeout(1500)
+            except Exception:
+                pass
+            ids = [i for i in page.evaluate(DOM_IDS_JS) if f"dy_{i}" not in seen]
+            if limit:
+                ids = ids[: max(0, limit - state["n"])]
+            if state["blocked"]:
+                log("Douyin chặn danh sách video của kênh khi trình duyệt do phần mềm điều khiển"
+                    + (f" — lấy {len(ids)} video đang hiện trên trang." if ids else "."))
+            owner = state["owner"]
+            _detail_loop(ctx, page, ids, lambda v, it: add([dict(it, owner=it["owner"] or owner)] if it else []),
+                         log, stop_event)
+            if state["blocked"]:
+                log("👉 Muốn lấy CẢ kênh: ⚙ Cài đặt → Douyin → kéo nút 'Lấy link Douyin' lên thanh dấu trang, "
+                    "mở kênh trong trình duyệt thường, bấm nút đó, rồi dán vào FDown.")
+        if state["n"] == 0 and not state["blocked"]:
+            log("Không đọc được video — hãy Đăng nhập Douyin (⚙ Cài đặt) rồi quét lại.")
 
     _session(run)
     return state["owner"] or "Douyin", state["n"]
-
-
-def fetch_one(aweme_id, log, stop_event):
-    """Mở trang 1 video, lấy dữ liệu từ API chi tiết mà trang tự gọi. Trả item hoặc None."""
-    got = {}
-
-    def handle(resp):
-        if "/aweme/v1/web/aweme/detail/" in resp.url:
-            try:
-                d = resp.json().get("aweme_detail")
-                if d and str(d.get("aweme_id")) == str(aweme_id):
-                    got["a"] = d
-            except Exception:
-                pass
-
-    def run(ctx, page):
-        page.on("response", handle)
-        for attempt in range(2):
-            page.goto(f"https://www.douyin.com/video/{aweme_id}", wait_until="domcontentloaded", timeout=60000)
-            end = time.time() + 20
-            while "a" not in got and time.time() < end and not stop_event.is_set():
-                page.wait_for_timeout(800)
-                if any(w in (page.title() or "") for w in VERIFY_WORDS):
-                    _wait_verify(page, log, stop_event)
-                    break  # qua xác minh rồi thì mở lại trang video
-            if "a" in got or stop_event.is_set():
-                return
-
-    _session(run)
-    return aweme_to_item(got.get("a"))
 
 
 # ------------------------------------------------------------------ tải
