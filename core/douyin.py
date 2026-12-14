@@ -9,7 +9,8 @@ import re
 import time
 from urllib.parse import urlparse, parse_qs
 
-import requests
+import os
+import urllib.request
 
 from .paths import DATA_DIR
 from . import scanner
@@ -29,9 +30,8 @@ def is_douyin(raw):
 def _expand_short(url):
     """v.douyin.com/xxxx -> link gốc (theo chuyển hướng)."""
     try:
-        r = requests.get(url, headers={"User-Agent": UA}, allow_redirects=True, timeout=15, stream=True)
-        r.close()
-        return r.url
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15) as r:
+            return r.geturl()
     except Exception:
         return url
 
@@ -324,27 +324,26 @@ def pick_format(fmts, quality):
     return next((f for f in same if not f["h265"]), same[0])  # cùng độ phân giải: ưu tiên H.264 dễ mở
 
 
-def http_session():
-    s = requests.Session()
-    s.headers.update({"User-Agent": UA, "Referer": "https://www.douyin.com/"})
+def _opener():
+    """urllib (có sẵn trong Python) + cookie Douyin của FDown."""
+    jar = http.cookiejar.MozillaCookieJar(str(DY_COOKIE_FILE))
     if DY_COOKIE_FILE.exists():
-        jar = http.cookiejar.MozillaCookieJar(str(DY_COOKIE_FILE))
         try:
             jar.load(ignore_discard=True, ignore_expires=True)
-            s.cookies = jar
         except Exception:
             pass
-    return s
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    op.addheaders = [("User-Agent", UA), ("Referer", "https://www.douyin.com/")]
+    return op
 
 
 def download(fmt, path, on_progress, cancelled):
     """Tải 1 file mp4. on_progress(done, total, speed). Trả số byte."""
-    s = http_session()
+    op = _opener()
     last_err = None
     for u in fmt["urls"]:
         try:
-            with s.get(u, stream=True, timeout=(15, 60), allow_redirects=True) as r:
-                r.raise_for_status()
+            with op.open(u, timeout=60) as r:
                 ctype = r.headers.get("Content-Type", "")
                 if "text/html" in ctype or "json" in ctype:
                     raise RuntimeError("Douyin trả về trang thay vì video (link hết hạn?)")
@@ -352,7 +351,10 @@ def download(fmt, path, on_progress, cancelled):
                 done, t0, tick = 0, time.time(), 0.0
                 tmp = str(path) + ".part"
                 with open(tmp, "wb") as f:
-                    for chunk in r.iter_content(1 << 20):
+                    while True:
+                        chunk = r.read(1 << 20)
+                        if not chunk:
+                            break
                         if cancelled():
                             raise InterruptedError()
                         f.write(chunk)
@@ -361,7 +363,6 @@ def download(fmt, path, on_progress, cancelled):
                         if now - tick > 0.4:
                             tick = now
                             on_progress(done, total, done / max(now - t0, 0.001))
-                import os
                 os.replace(tmp, path)
                 on_progress(done, done, 0)
                 return done

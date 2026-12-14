@@ -11,7 +11,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=hidden,
-    excludes=["matplotlib", "numpy", "pandas", "PIL", "pytest"],
+    excludes=["matplotlib", "numpy", "pandas", "PIL", "pytest", "requests"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
