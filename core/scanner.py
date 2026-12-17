@@ -1,4 +1,5 @@
 """Quét danh sách video/reels của một Page hoặc nick Facebook bằng trình duyệt (Playwright + Edge)."""
+import contextlib
 import re
 import threading
 import time
@@ -140,9 +141,9 @@ def parse_dur(text):
     return s
 
 
-def _launch(pw, headless):
+def _launch(pw, headless, profile=None):
     args = dict(
-        user_data_dir=str(PROFILE_DIR),
+        user_data_dir=str(profile or PROFILE_DIR),
         headless=headless,
         viewport={"width": 1280, "height": 900},
         locale="vi-VN",
@@ -196,9 +197,10 @@ def login_flow(log):
             try:
                 if not ctx.pages:
                     break
-                ok = export_cookies(ctx) or ok
-                if ok:
+                now = export_cookies(ctx)
+                if now and not ok:
                     log("Đã đăng nhập thành công! Có thể đóng cửa sổ trình duyệt.")
+                ok = now or ok
                 time.sleep(1.5)
             except Exception:
                 break
@@ -209,14 +211,26 @@ def login_flow(log):
         return ok or is_logged_in_file()
 
 
-def scan(target, kinds, limit, headless, on_items, log, stop_event):
-    """Cuộn tab Video/Reels và gọi on_items(list) mỗi khi tìm được video mới."""
+def scan(target, kinds, limit, headless, on_items, log, stop_event, guest=False):
+    """Cuộn tab Video/Reels và gọi on_items(list) mỗi khi tìm được video mới.
+    guest=True: dùng hồ sơ trình duyệt tạm, KHÔNG đăng nhập (xem như khách)."""
+    if guest:
+        import shutil, tempfile
+        tmp = tempfile.mkdtemp(prefix="fdown_guest_")
+        try:
+            return _scan(target, kinds, limit, headless, on_items, log, stop_event, tmp, contextlib.nullcontext())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return _scan(target, kinds, limit, headless, on_items, log, stop_event, None, _browser_lock)
+
+
+def _scan(target, kinds, limit, headless, on_items, log, stop_event, profile, lock):
     from playwright.sync_api import sync_playwright
     name, tabs = normalize_target(target)
     seen = set()
     emitted = 0
-    with _browser_lock, sync_playwright() as pw:
-        ctx = _launch(pw, headless=headless)
+    with lock, sync_playwright() as pw:
+        ctx = _launch(pw, headless=headless, profile=profile)
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.route(re.compile(r".*\.(mp4|m4a|webm)(\?.*)?$"), lambda r: r.abort())
@@ -276,10 +290,11 @@ def scan(target, kinds, limit, headless, on_items, log, stop_event):
                         wall = page.locator('input[name="email"], form[action*="login"]').count() > 0 or "/login" in page.url
                     except Exception:
                         wall = False
-                    if wall:
+                    if wall and not profile:
                         log(f"Tab {label}: Facebook yêu cầu đăng nhập — bấm 'Đăng nhập Facebook' để quét được tab này.")
                 log(f"Tab {label}: xong, tổng {emitted} video.")
-            export_cookies(ctx)
+            if not profile:
+                export_cookies(ctx)
         finally:
             try:
                 ctx.close()

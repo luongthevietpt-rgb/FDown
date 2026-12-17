@@ -253,9 +253,23 @@ class Engine:
         def run():
             try:
                 if platform == "fb":
-                    name, n = scanner.scan(target, kinds, int(limit or 0), not self.settings["show_browser"],
-                                           self.add_items, self._scan_log, self.scan_stop)
-                    self.logged_in = scanner.is_logged_in_file()
+                    hl = not self.settings["show_browser"]
+                    args = (target, kinds, int(limit or 0), hl, self.add_items, self._scan_log, self.scan_stop)
+                    n, name = 0, None
+                    if self.login_running or scanner._browser_lock.locked():
+                        self._scan_log("Cửa sổ đăng nhập Facebook đang mở — quét ở chế độ khách (không đăng nhập).")
+                    elif not scanner.is_logged_in_file():
+                        self._scan_log("Chưa đăng nhập Facebook — quét ở chế độ khách.")
+                    else:
+                        try:
+                            name, n = scanner.scan(*args)
+                        except Exception as ex:
+                            self.log(f"Trình duyệt FDown đang bận ({str(ex)[:80]}) — chuyển sang chế độ khách.")
+                        self.logged_in = scanner.is_logged_in_file()
+                    if n == 0 and not self.scan_stop.is_set():
+                        if name is not None:
+                            self._scan_log("Không thấy video với tài khoản hiện tại — thử lại ở chế độ khách (không đăng nhập)...")
+                        name, n = scanner.scan(*args, guest=True)
                 elif platform == "dy":
                     name, n = DY.scan(url, int(limit or 0), self.add_items, self._scan_log, self.scan_stop)
                     self.dy_logged_in = DY.is_logged_in_file()
@@ -264,7 +278,7 @@ class Engine:
                                              self.add_items, self._scan_log, self.scan_stop)
                 self.log(f"Quét xong {name} ({pname}): {n} video.")
                 if n == 0:
-                    tip = {"fb": "Hãy đăng nhập Facebook hoặc bật 'Hiện trình duyệt khi quét' để kiểm tra.",
+                    tip = {"fb": "Trang này có thể chỉ hiện video khi đăng nhập — bấm 'Đăng nhập Facebook' rồi quét lại.",
                        "dy": "Lấy cả kênh Douyin bằng nút 'Lấy link Douyin' (⚙ Cài đặt → Douyin) rồi dán vào FDown."}.get(
                     platform, "Kiểm tra lại link kênh hoặc thử lại sau ít phút.")
                     self.log("Không tìm thấy video. " + tip)
@@ -317,7 +331,8 @@ class Engine:
     def _ydl_base(self, platform="fb"):
         o = {"quiet": True, "no_warnings": True, "noprogress": True, "retries": 10,
              "fragment_retries": 10, "socket_timeout": 30, "noplaylist": True}
-        if platform == "fb" and COOKIE_FILE.exists():
+        # chỉ gửi cookie khi đã đăng nhập thật (có c_user): cookie khách cũ hay bị Facebook đưa vào checkpoint
+        if platform == "fb" and scanner.is_logged_in_file():
             # mỗi lượt dùng 1 bản sao cookie để các luồng không ghi đè file gốc cùng lúc
             fd, tmp = tempfile.mkstemp(suffix=".txt", prefix="fdc_")
             os.close(fd)
@@ -340,6 +355,10 @@ class Engine:
                 raise
             except Exception as e:
                 msg = str(e)
+                jar = getattr(ydl, "cookiejar", None)
+                if platform == "fb" and jar is not None and len(jar) and ("checkpoint" in msg or n == 1):
+                    jar.clear()   # tài khoản bị Facebook chặn tạm -> thử như khách (video công khai vẫn tải được)
+                    continue
                 if LOGIN_RE.search(msg) or not RETRY_RE.search(msg) or n == tries - 1:
                     raise
                 time.sleep(3 * 2 ** n + random.random() * 3)
